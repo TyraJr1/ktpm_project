@@ -97,7 +97,7 @@ export async function renderWarehouseDashboardPage(root, auth) {
     <section class="admin-page" style="margin-top:22px;">
       <header class="admin-page__heading">
         <div>
-          <h2>Phiếu nhập kho gần nhất (UC-21 & UC-22)</h2>
+          <h2>Phiếu nhập kho gần nhất</h2>
           <p>Theo dõi các phiếu nhập vừa tạo, xem chi tiết mặt hàng hoặc xác nhận nhập kho để cộng tồn kho chính thức.</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -134,7 +134,7 @@ export async function renderWarehouseDashboardPage(root, auth) {
     <section class="admin-page" style="margin-top:24px;">
       <header class="admin-page__heading">
         <div>
-          <h2>Nhật ký biến động tồn kho gần đây (UC-25)</h2>
+          <h2>Nhật ký biến động tồn kho gần đây</h2>
           <p>Mọi thao tác nhập kho, xuất kho, kiểm kê điều chỉnh và xuất bán POS đều được ghi vết tự động vào sổ cái tồn kho.</p>
         </div>
         <a class="button button--ghost" href="/warehouse/transactions" data-link>Xem toàn bộ lịch sử</a>

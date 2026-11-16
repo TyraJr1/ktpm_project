@@ -23,7 +23,7 @@ export async function renderWarehouseReceiptPage(root, auth) {
       <header class="admin-page__heading">
         <div>
           <h2>Quản lý Phiếu nhập kho & Xác nhận Nhập hàng</h2>
-          <p>Lập phiếu nhập hàng từ nhà cung cấp đang hoạt động (UC-21 / Bảng 3.4) và xác nhận nhập kho để cộng tồn kho chính thức kiêm ghi nhật ký INBOUND (UC-22 / Bảng 3.7).</p>
+          
         </div>
         <button class="button button--primary" type="button" id="toggle-create-receipt-btn">+ Lập phiếu nhập kho mới</button>
       </header>

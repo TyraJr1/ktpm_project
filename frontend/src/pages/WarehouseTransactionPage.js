@@ -31,8 +31,8 @@ export async function renderWarehouseTransactionPage(root, auth) {
     <section class="admin-page">
       <header class="admin-page__heading">
         <div>
-          <h2>Lịch sử Biến động Tồn kho (UC-25 / FR-INV-05)</h2>
-          <p>Tra cứu sổ cái giao dịch kho (stock_transactions) theo sản phẩm, loại giao dịch (INBOUND / OUTBOUND / ADJUSTMENT / SALE) và khoảng thời gian.</p>
+          <h2>Lịch sử Biến động Tồn kho</h2>
+          
         </div>
         <div style="display:flex;gap:8px;">
           <a class="button button--ghost" href="/warehouse/inventory" data-link>Kiểm kê & Xuất kho</a>

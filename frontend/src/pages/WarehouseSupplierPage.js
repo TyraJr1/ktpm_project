@@ -12,8 +12,8 @@ export async function renderWarehouseSupplierPage(root, auth) {
     <section class="admin-page">
       <header class="admin-page__heading">
         <div>
-          <h2>Tra cứu Nhà cung cấp (UC-26 / FR-SUP-03)</h2>
-          <p>Tra cứu thông tin liên hệ, trạng thái hợp tác của nhà cung cấp văn phòng phẩm và khởi tạo nhanh phiếu nhập kho đối với nhà cung cấp đang hoạt động (ACTIVE).</p>
+          <h2>Tra cứu Nhà cung cấp </h2>
+          
         </div>
         <a class="button button--primary" href="/warehouse/receipts" data-link>+ Đi tới Lập phiếu nhập</a>
       </header>

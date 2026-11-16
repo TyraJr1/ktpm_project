@@ -13,7 +13,7 @@ export async function renderWarehouseInventoryPage(root, auth) {
       <header class="admin-page__heading">
         <div>
           <h2>Quản lý Tồn kho, Xuất kho & Kiểm kê Điều chỉnh</h2>
-          <p>Tra cứu danh sách sản phẩm và số lượng tồn kho hiện tại (UC-18, UC-19, UC-20), thực hiện nghiệp vụ xuất kho (UC-23) và kiểm kê điều chỉnh chênh lệch tồn kho thực tế (UC-24).</p>
+          
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="button button--ghost" type="button" id="open-outbound-btn">- Xuất kho (Outbound)</button>
