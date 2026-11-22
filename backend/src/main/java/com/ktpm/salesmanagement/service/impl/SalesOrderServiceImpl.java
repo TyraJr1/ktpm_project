@@ -207,6 +207,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                     product.getId(),
                     product.getProductCode(),
                     product.getProductName(),
+                    product.getImageUrl(),
                     quantity,
                     unitPrice,
                     lineTotal
@@ -254,6 +255,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                         detail.getProduct().getId(),
                         detail.getProduct().getProductCode(),
                         detail.getProduct().getProductName(),
+                        detail.getProduct().getImageUrl(),
                         detail.getQuantity(),
                         detail.getUnitPrice(),
                         detail.getLineTotal()
@@ -379,6 +381,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 product.getStockQuantity(),
                 product.getStatus(),
                 product.getDescription(),
+                product.getImageUrl(),
                 product.getCreatedAt(),
                 product.getUpdatedAt()
         );

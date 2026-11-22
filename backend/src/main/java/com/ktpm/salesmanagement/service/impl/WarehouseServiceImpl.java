@@ -566,6 +566,7 @@ public class WarehouseServiceImpl implements WarehouseService {
                         d.getProduct().getId(),
                         d.getProduct().getProductCode(),
                         d.getProduct().getProductName(),
+                        d.getProduct().getImageUrl(),
                         d.getProduct().getStockQuantity(),
                         d.getQuantity(),
                         d.getPurchasePrice(),
@@ -600,6 +601,7 @@ public class WarehouseServiceImpl implements WarehouseService {
                 product != null ? product.getId() : null,
                 product != null ? product.getProductCode() : null,
                 product != null ? product.getProductName() : null,
+                product != null ? product.getImageUrl() : null,
                 tx.getTransactionType(),
                 tx.getQuantityBefore(),
                 tx.getQuantityChange(),
@@ -625,6 +627,7 @@ public class WarehouseServiceImpl implements WarehouseService {
                 product.getStockQuantity(),
                 product.getStatus(),
                 product.getDescription(),
+                product.getImageUrl(),
                 product.getCreatedAt(),
                 product.getUpdatedAt()
         );

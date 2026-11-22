@@ -3,6 +3,7 @@ import {
   getReportSummary, getTopProducts, listAccounts, updateAccount,
 } from '../api/client.js';
 import { renderShell } from '../components/AppShell.js';
+import { renderProductMedia } from '../utils/productImage.js';
 
 const esc = (value) => String(value ?? '')
   .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -167,10 +168,10 @@ export async function renderReportPage(root, auth) {
       root.querySelector('#report-invoices').textContent = summary.invoiceCount.toLocaleString('vi-VN');
       root.querySelector('#report-stock').textContent = inventory.totalElements.toLocaleString('vi-VN');
       root.querySelector('#top-product-rows').innerHTML = topProducts.length ? topProducts.map((item, index) =>
-        `<tr><td>${index + 1}</td><td><strong>${esc(item.productCode)}</strong></td><td>${esc(item.productName)}</td><td>${item.totalQuantity.toLocaleString('vi-VN')}</td></tr>`).join('')
+        `<tr><td>${index + 1}</td><td><strong>${esc(item.productCode)}</strong></td><td>${renderProductMedia(item.imageUrl, item.productName, '', 'sm')}</td><td>${item.totalQuantity.toLocaleString('vi-VN')}</td></tr>`).join('')
         : '<tr><td class="empty-cell" colspan="4">Không có sản phẩm bán trong khoảng đã chọn.</td></tr>';
       root.querySelector('#report-inventory-rows').innerHTML = inventoryItems.length ? inventoryItems.map((item) =>
-        `<tr><td><strong>${esc(item.productCode)}</strong></td><td>${esc(item.productName)}</td><td>${item.stockQuantity.toLocaleString('vi-VN')}</td></tr>`).join('')
+        `<tr><td><strong>${esc(item.productCode)}</strong></td><td>${renderProductMedia(item.imageUrl, item.productName, '', 'sm')}</td><td>${item.stockQuantity.toLocaleString('vi-VN')}</td></tr>`).join('')
         : '<tr><td class="empty-cell" colspan="3">Chưa có dữ liệu tồn kho.</td></tr>';
     } catch (error) { showError(root, error); }
   };

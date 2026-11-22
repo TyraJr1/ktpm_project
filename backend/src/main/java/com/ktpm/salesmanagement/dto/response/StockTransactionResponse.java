@@ -7,6 +7,7 @@ public record StockTransactionResponse(
         Long productId,
         String productCode,
         String productName,
+        String productImageUrl,
         String transactionType,
         Integer quantityBefore,
         Integer quantityChange,

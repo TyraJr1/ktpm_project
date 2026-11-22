@@ -5,6 +5,7 @@ import {
 } from '../api/client.js';
 import { renderWarehouseShell } from '../components/WarehouseShell.js';
 import { escapeHtml, formatDateTime } from '../utils/format.js';
+import { renderProductMedia } from '../utils/productImage.js';
 
 function txTypeLabel(type) {
   const map = {
@@ -166,7 +167,7 @@ export async function renderWarehouseTransactionPage(root, auth) {
             <td>${formatDateTime(tx.transactionDate)}</td>
             <td>${txTypeBadge(tx.transactionType)}</td>
             <td><strong>${escapeHtml(tx.productCode)}</strong></td>
-            <td>${escapeHtml(tx.productName)}</td>
+            <td>${renderProductMedia(tx.productImageUrl, tx.productName, '', 'sm')}</td>
             <td><strong style="color:${color};font-size:0.9rem;">${escapeHtml(sign)}</strong>${stockTransition}</td>
             <td>${refHtml}</td>
             <td>${escapeHtml(tx.createdBy || '—')}</td>

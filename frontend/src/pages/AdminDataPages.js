@@ -1,8 +1,9 @@
 import {
   ApiError, getInvoiceDetail, listCategories, listInventory, listInvoices, listProducts,
-  listSuppliers, saveCategory, saveProduct, saveSupplier, updateProductStatus,
+  listSuppliers, saveCategory, saveProduct, saveSupplier, updateProductStatus, uploadProductImage,
 } from '../api/client.js';
 import { renderShell } from '../components/AppShell.js';
+import { renderProductMedia, renderProductThumb } from '../utils/productImage.js';
 
 const esc = (value) => String(value ?? '')
   .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -96,9 +97,10 @@ export async function renderCategoryPage(root, auth) {
 }
 
 export async function renderProductPage(root, auth) {
-  renderShell(root, auth, pageLayout('Sản phẩm', 'Tạo, cập nhật, tìm kiếm và thay đổi trạng thái sản phẩm.', `
+  renderShell(root, auth, pageLayout('Sản phẩm', 'Tạo, cập nhật, tải hình ảnh, tìm kiếm và thay đổi trạng thái sản phẩm.', `
     <form class="data-editor" id="product-form" hidden>
       <input type="hidden" name="id">
+      <input type="hidden" name="imageUrl">
       <div class="editor-grid editor-grid--three">
         <label>Mã sản phẩm<input name="productCode" maxlength="50" required></label>
         <label>Tên sản phẩm<input name="productName" maxlength="200" required></label>
@@ -106,6 +108,19 @@ export async function renderProductPage(root, auth) {
         <label>Giá bán<input name="salePrice" type="number" min="0" step="0.01" required></label>
         <label>Trạng thái<select name="status"><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select></label>
         <label class="editor-grid__wide">Mô tả<textarea name="description" maxlength="500" rows="3"></textarea></label>
+        <div class="editor-grid__wide">
+          <span style="color:#334b5d;font-size:.72rem;font-weight:600;display:block;">Hình ảnh sản phẩm</span>
+          <div class="product-upload-field">
+            <div id="product-image-preview">${renderProductThumb('', 'Xem trước hình ảnh', 'lg')}</div>
+            <div class="product-upload-field__controls">
+              <div class="product-upload-field__actions">
+                <input name="imageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+                <button class="button button--ghost" type="button" id="clear-product-image" hidden>Xóa ảnh</button>
+              </div>
+              <small class="product-upload-field__hint" id="product-image-hint">Chọn tệp ảnh từ bộ nhớ máy tính (JPG, PNG, WEBP, GIF — tối đa 5MB).</small>
+            </div>
+          </div>
+        </div>
       </div>${editorActions()}
     </form>
     <form class="data-filter" id="product-filter"><input name="query" placeholder="Tìm theo mã hoặc tên"><select name="status"><option value="">Tất cả trạng thái</option><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select><button class="button button--ghost">Tìm kiếm</button></form>
@@ -114,8 +129,25 @@ export async function renderProductPage(root, auth) {
 
   const form = root.querySelector('#product-form');
   const filter = root.querySelector('#product-filter');
+  const imagePreview = root.querySelector('#product-image-preview');
+  const clearImageBtn = root.querySelector('#clear-product-image');
+  const imageHint = root.querySelector('#product-image-hint');
   let categories = [];
   let records = [];
+  let previewObjectUrl = null;
+
+  const revokePreviewUrl = () => {
+    if (previewObjectUrl) {
+      URL.revokeObjectURL(previewObjectUrl);
+      previewObjectUrl = null;
+    }
+  };
+
+  const syncImagePreview = (src, label = 'Xem trước hình ảnh') => {
+    imagePreview.innerHTML = renderProductThumb(src, label, 'lg');
+    clearImageBtn.hidden = !src;
+  };
+
   const load = async () => {
     clearError(root);
     try {
@@ -123,13 +155,16 @@ export async function renderProductPage(root, auth) {
       records = data.content;
       root.querySelector('#product-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} sản phẩm`;
       root.querySelector('#product-rows').innerHTML = records.length ? records.map((item) => `
-        <tr><td><strong>${esc(item.productCode)}</strong></td><td>${esc(item.productName)}</td><td>${esc(item.categoryName)}</td><td>${money(item.salePrice)}</td><td>${item.stockQuantity}</td><td>${statusBadge(item.status)}</td><td class="table-actions"><button class="table-action" data-product-edit="${item.id}">Sửa</button><button class="table-action" data-product-status="${item.id}" data-status="${item.status}">${item.status === 'ACTIVE' ? 'Ngừng' : 'Kích hoạt'}</button></td></tr>`).join('')
+        <tr><td><strong>${esc(item.productCode)}</strong></td><td>${renderProductMedia(item.imageUrl, item.productName)}</td><td>${esc(item.categoryName)}</td><td>${money(item.salePrice)}</td><td>${item.stockQuantity}</td><td>${statusBadge(item.status)}</td><td class="table-actions"><button class="table-action" data-product-edit="${item.id}">Sửa</button><button class="table-action" data-product-status="${item.id}" data-status="${item.status}">${item.status === 'ACTIVE' ? 'Ngừng' : 'Kích hoạt'}</button></td></tr>`).join('')
         : '<tr><td class="empty-cell" colspan="7">Không có sản phẩm phù hợp.</td></tr>';
     } catch (error) { showError(root, error); }
   };
   const open = (item = null) => {
+    revokePreviewUrl();
     form.hidden = false;
     form.elements.id.value = item?.id || '';
+    form.elements.imageUrl.value = item?.imageUrl || '';
+    form.elements.imageFile.value = '';
     form.elements.productCode.value = item?.productCode || '';
     form.elements.productName.value = item?.productName || '';
     form.elements.salePrice.value = item?.salePrice ?? '';
@@ -138,8 +173,39 @@ export async function renderProductPage(root, auth) {
     form.elements.categoryId.innerHTML = categories.filter((category) => category.status === 'ACTIVE' || category.id === item?.categoryId)
       .map((category) => `<option value="${category.id}">${esc(category.categoryName)}</option>`).join('');
     form.elements.categoryId.value = item?.categoryId || form.elements.categoryId.value;
+    syncImagePreview(item?.imageUrl || '', item?.productName || 'Xem trước hình ảnh');
+    imageHint.textContent = item?.imageUrl
+      ? 'Đang dùng ảnh hiện có. Chọn tệp mới để thay đổi hoặc nhấn "Xóa ảnh".'
+      : 'Chọn tệp ảnh từ bộ nhớ máy tính (JPG, PNG, WEBP, GIF — tối đa 5MB).';
     form.elements.productCode.focus();
   };
+
+  form.elements.imageFile.addEventListener('change', () => {
+    clearError(root);
+    revokePreviewUrl();
+    const file = form.elements.imageFile.files?.[0];
+    if (!file) {
+      syncImagePreview(form.elements.imageUrl.value, form.elements.productName.value);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      form.elements.imageFile.value = '';
+      showError(new ApiError(400, 'Kích thước hình ảnh không được vượt quá 5MB.'));
+      return;
+    }
+    previewObjectUrl = URL.createObjectURL(file);
+    syncImagePreview(previewObjectUrl, file.name);
+    imageHint.textContent = `Đã chọn: ${file.name} (${(file.size / 1024).toFixed(0)} KB). Nhấn "Lưu" để tải lên.`;
+  });
+
+  clearImageBtn.addEventListener('click', () => {
+    revokePreviewUrl();
+    form.elements.imageFile.value = '';
+    form.elements.imageUrl.value = '';
+    syncImagePreview('');
+    imageHint.textContent = 'Đã bỏ chọn hình ảnh. Nhấn "Lưu" để cập nhật.';
+  });
+
   try { categories = await listCategories(); } catch (error) { showError(root, error); }
   root.querySelector('#new-product').addEventListener('click', () => open());
   root.addEventListener('click', async (event) => {
@@ -150,19 +216,33 @@ export async function renderProductPage(root, auth) {
       try { await updateProductStatus(status.dataset.productStatus, status.dataset.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'); await load(); }
       catch (error) { showError(root, error); }
     }
-    if (event.target.closest('[data-cancel]')) form.hidden = true;
+    if (event.target.closest('[data-cancel]')) {
+      revokePreviewUrl();
+      form.hidden = true;
+    }
   });
   filter.addEventListener('submit', (event) => { event.preventDefault(); load(); });
   form.addEventListener('submit', async (event) => {
     event.preventDefault(); clearError(root);
+    const submitBtn = form.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
     try {
+      let imageUrl = form.elements.imageUrl.value || null;
+      const selectedFile = form.elements.imageFile.files?.[0];
+      if (selectedFile) {
+        const uploaded = await uploadProductImage(selectedFile);
+        imageUrl = uploaded.imageUrl;
+      }
       await saveProduct(form.elements.id.value || null, {
         categoryId: Number(form.elements.categoryId.value), productCode: form.elements.productCode.value,
         productName: form.elements.productName.value, salePrice: Number(form.elements.salePrice.value),
         status: form.elements.status.value, description: form.elements.description.value,
+        imageUrl,
       });
+      revokePreviewUrl();
       form.hidden = true; await load();
     } catch (error) { showError(root, error); }
+    finally { submitBtn.disabled = false; }
   });
   await load();
 }
@@ -199,7 +279,7 @@ export async function renderInventoryPage(root, auth) {
     <div class="data-panel"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Danh mục</th><th>Tồn hiện tại</th><th>Trạng thái</th></tr></thead><tbody id="inventory-rows"></tbody></table></div><p class="data-count" id="inventory-count"></p></div>
   `), { active: 'Tồn kho' });
   const filter = root.querySelector('#inventory-filter');
-  const load = async () => { clearError(root); try { const data = await listInventory({ query: filter.elements.query.value, status: filter.elements.status.value, size: 100 }); root.querySelector('#inventory-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} sản phẩm`; root.querySelector('#inventory-rows').innerHTML = data.content.length ? data.content.map((item) => `<tr><td><strong>${esc(item.productCode)}</strong></td><td>${esc(item.productName)}</td><td>${esc(item.categoryName)}</td><td><strong>${item.stockQuantity.toLocaleString('vi-VN')}</strong></td><td>${statusBadge(item.status)}</td></tr>`).join('') : '<tr><td class="empty-cell" colspan="5">Không có sản phẩm phù hợp.</td></tr>'; } catch (error) { showError(root, error); } };
+  const load = async () => { clearError(root); try { const data = await listInventory({ query: filter.elements.query.value, status: filter.elements.status.value, size: 100 }); root.querySelector('#inventory-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} sản phẩm`; root.querySelector('#inventory-rows').innerHTML = data.content.length ? data.content.map((item) => `<tr><td><strong>${esc(item.productCode)}</strong></td><td>${renderProductMedia(item.imageUrl, item.productName)}</td><td>${esc(item.categoryName)}</td><td><strong>${item.stockQuantity.toLocaleString('vi-VN')}</strong></td><td>${statusBadge(item.status)}</td></tr>`).join('') : '<tr><td class="empty-cell" colspan="5">Không có sản phẩm phù hợp.</td></tr>'; } catch (error) { showError(root, error); } };
   filter.addEventListener('submit', (event) => { event.preventDefault(); load(); }); await load();
 }
 
@@ -212,6 +292,6 @@ export async function renderInvoicePage(root, auth) {
   const filter = root.querySelector('#invoice-filter');
   const load = async () => { clearError(root); try { const data = await listInvoices({ code: filter.elements.code.value, fromDate: filter.elements.fromDate.value, toDate: filter.elements.toDate.value, size: 100 }); root.querySelector('#invoice-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} hóa đơn`; root.querySelector('#invoice-rows').innerHTML = data.content.length ? data.content.map((item) => `<tr><td><strong>${esc(item.invoiceCode)}</strong></td><td>${dateTime(item.invoiceDate)}</td><td>${esc(item.orderCode)}</td><td>${money(item.totalAmount)}</td><td>${esc(item.paymentMethod || '—')}</td><td>${esc(item.status)}</td><td><button class="table-action" data-invoice-detail="${item.id}">Chi tiết</button></td></tr>`).join('') : '<tr><td class="empty-cell" colspan="7">Không có hóa đơn phù hợp.</td></tr>'; } catch (error) { showError(root, error); } };
   filter.addEventListener('submit', (event) => { event.preventDefault(); load(); });
-  root.addEventListener('click', async (event) => { const button = event.target.closest('[data-invoice-detail]'); if (!button) return; clearError(root); try { const item = await getInvoiceDetail(button.dataset.invoiceDetail); const detail = root.querySelector('#invoice-detail'); detail.hidden = false; detail.innerHTML = `<div class="invoice-detail__heading"><div><p class="eyebrow">Chi tiết hóa đơn</p><h3>${esc(item.invoiceCode)}</h3></div><strong>${money(item.totalAmount)}</strong></div><dl class="invoice-meta"><div><dt>Đơn hàng</dt><dd>${esc(item.orderCode)}</dd></div><div><dt>Khách hàng</dt><dd>${esc(item.customerName)}</dd></div><div><dt>Nhân viên</dt><dd>${esc(item.createdBy)}</dd></div><div><dt>Ngày lập</dt><dd>${dateTime(item.invoiceDate)}</dd></div></dl><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead><tbody>${item.lines.map((line) => `<tr><td>${esc(line.productCode)}</td><td>${esc(line.productName)}</td><td>${line.quantity}</td><td>${money(line.unitPrice)}</td><td>${money(line.lineTotal)}</td></tr>`).join('')}</tbody></table></div>`; detail.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (error) { showError(root, error); } });
+  root.addEventListener('click', async (event) => { const button = event.target.closest('[data-invoice-detail]'); if (!button) return; clearError(root); try { const item = await getInvoiceDetail(button.dataset.invoiceDetail); const detail = root.querySelector('#invoice-detail'); detail.hidden = false; detail.innerHTML = `<div class="invoice-detail__heading"><div><p class="eyebrow">Chi tiết hóa đơn</p><h3>${esc(item.invoiceCode)}</h3></div><strong>${money(item.totalAmount)}</strong></div><dl class="invoice-meta"><div><dt>Đơn hàng</dt><dd>${esc(item.orderCode)}</dd></div><div><dt>Khách hàng</dt><dd>${esc(item.customerName)}</dd></div><div><dt>Nhân viên</dt><dd>${esc(item.createdBy)}</dd></div><div><dt>Ngày lập</dt><dd>${dateTime(item.invoiceDate)}</dd></div></dl><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead><tbody>${item.lines.map((line) => `<tr><td>${esc(line.productCode)}</td><td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td><td>${line.quantity}</td><td>${money(line.unitPrice)}</td><td>${money(line.lineTotal)}</td></tr>`).join('')}</tbody></table></div>`; detail.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (error) { showError(root, error); } });
   await load();
 }

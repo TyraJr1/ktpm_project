@@ -7,6 +7,7 @@ import {
 } from '../api/client.js';
 import { renderWarehouseShell } from '../components/WarehouseShell.js';
 import { escapeHtml, formatCurrency, formatDateTime } from '../utils/format.js';
+import { renderProductMedia } from '../utils/productImage.js';
 import { displayName } from '../utils/userDisplay.js';
 
 function receiptStatusBadge(status) {
@@ -230,7 +231,7 @@ export async function renderWarehouseDashboardPage(root, auth) {
             ${lines.map((line) => `
               <tr>
                 <td><strong>${escapeHtml(line.productCode)}</strong></td>
-                <td>${escapeHtml(line.productName)}</td>
+                <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
                 <td><strong>+${line.quantity}</strong></td>
                 <td>${formatCurrency(line.purchasePrice)}</td>
                 <td><strong>${formatCurrency(line.lineTotal)}</strong></td>
@@ -290,7 +291,7 @@ export async function renderWarehouseDashboardPage(root, auth) {
           <tr>
             <td>${formatDateTime(tx.transactionDate)}</td>
             <td><span class="data-status ${txTypeClass(tx.transactionType)}">${escapeHtml(txTypeLabel(tx.transactionType))}</span></td>
-            <td><strong>${escapeHtml(tx.productCode)}</strong> — ${escapeHtml(tx.productName)}</td>
+            <td>${renderProductMedia(tx.productImageUrl, tx.productName, tx.productCode || '', 'sm')}</td>
             <td><strong>${escapeHtml(sign)}</strong>${stockTransition}</td>
             <td>${escapeHtml(formatReference(tx))}</td>
             <td>${escapeHtml(tx.createdBy || '—')}</td>

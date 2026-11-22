@@ -52,7 +52,7 @@ public class AdminReportServiceImpl implements AdminReportService {
         return orderDetailRepository.findTopSellingProducts(COMPLETED, range.from(), range.toExclusive(),
                         PageRequest.of(0, limit)).stream()
                 .map(item -> new TopProductResponse(item.getProductId(), item.getProductCode(),
-                        item.getProductName(), item.getTotalQuantity()))
+                        item.getProductName(), item.getImageUrl(), item.getTotalQuantity()))
                 .toList();
     }
 
@@ -74,7 +74,8 @@ public class AdminReportServiceImpl implements AdminReportService {
 
     private InventoryItemResponse toInventory(Product product) {
         return new InventoryItemResponse(product.getId(), product.getProductCode(), product.getProductName(),
-                product.getCategory().getCategoryName(), product.getStockQuantity(), product.getStatus());
+                product.getImageUrl(), product.getCategory().getCategoryName(), product.getStockQuantity(),
+                product.getStatus());
     }
 
     private record DateRange(LocalDateTime from, LocalDateTime toExclusive) {

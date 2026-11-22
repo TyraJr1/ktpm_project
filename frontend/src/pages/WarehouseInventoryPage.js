@@ -6,6 +6,7 @@ import {
 } from '../api/client.js';
 import { renderWarehouseShell } from '../components/WarehouseShell.js';
 import { escapeHtml, formatCurrency } from '../utils/format.js';
+import { renderProductMedia } from '../utils/productImage.js';
 
 export async function renderWarehouseInventoryPage(root, auth) {
   renderWarehouseShell(root, auth, `
@@ -27,7 +28,7 @@ export async function renderWarehouseInventoryPage(root, auth) {
       <form class="data-editor" id="wh-outbound-form" hidden>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
           <div>
-            <p class="eyebrow" style="margin-bottom:4px;">Nghiệp vụ Xuất kho (UC-23 / FR-INV-04)</p>
+            <p class="eyebrow" style="margin-bottom:4px;">Nghiệp vụ Xuất kho</p>
             <h3 style="margin:0;">Lập phiếu xuất kho nội bộ / xuất hủy / xuất sử dụng</h3>
           </div>
           <span class="data-status is-inactive">OUTBOUND (- Tồn kho)</span>
@@ -53,7 +54,7 @@ export async function renderWarehouseInventoryPage(root, auth) {
       <form class="data-editor" id="wh-adjust-form" hidden>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
           <div>
-            <p class="eyebrow" style="margin-bottom:4px;">Nghiệp vụ Kiểm kê & Điều chỉnh tồn kho (UC-24 / Bảng 2.3 mục 8-9)</p>
+            <p class="eyebrow" style="margin-bottom:4px;">Nghiệp vụ Kiểm kê & Điều chỉnh tồn kho</p>
             <h3 style="margin:0;">Đối chiếu số lượng kiểm đếm thực tế và cân bằng tồn kho</h3>
           </div>
           <span class="data-status is-active">ADJUSTMENT (± Kiểm kê)</span>
@@ -243,8 +244,7 @@ export async function renderWarehouseInventoryPage(root, auth) {
         <tr>
           <td><strong>${escapeHtml(item.productCode)}</strong></td>
           <td>
-            <strong>${escapeHtml(item.productName)}</strong>
-            ${item.description ? `<br><small>${escapeHtml(item.description)}</small>` : ''}
+            ${renderProductMedia(item.imageUrl, item.productName, item.description || '')}
           </td>
           <td>${escapeHtml(item.categoryName || '—')}</td>
           <td>${formatCurrency(item.salePrice)}</td>

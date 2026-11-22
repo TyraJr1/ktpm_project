@@ -87,6 +87,7 @@ public class SalesCustomerServiceImpl implements SalesCustomerService {
                             detail.getProduct().getId(),
                             detail.getProduct().getProductCode(),
                             detail.getProduct().getProductName(),
+                            detail.getProduct().getImageUrl(),
                             detail.getQuantity(),
                             detail.getUnitPrice(),
                             detail.getLineTotal()

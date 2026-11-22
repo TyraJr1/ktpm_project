@@ -83,6 +83,37 @@ npm run build
 
 Chạy backend và frontend như trên để kiểm tra UI với API/MySQL thật sau khi sửa code. Không đưa `node_modules`, `target`, `dist` hay mật khẩu lên Git.
 
+## Mở bản Web trên điện thoại (chỉ cần bấm 1 đường link)
+
+Vite đã được cấu hình lắng nghe trên `0.0.0.0` và tự động proxy mọi request `/api/*` về backend (`http://127.0.0.1:8080`), nên điện thoại chỉ cần truy cập **duy nhất 1 đường link** (không cần mở cổng 8080 riêng hay sửa IP thủ công).
+
+### Cách 1: Điện thoại cùng mạng Wi-Fi (LAN) + Mã QR
+
+- **Trên Linux / macOS:**
+  ```bash
+  ./scripts/run-mobile-web.sh
+  ```
+- **Trên Windows PowerShell:**
+  ```powershell
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-mobile-web.ps1
+  ```
+
+Script sẽ tự động chạy `npm run build`, hiển thị đường link LAN (`http://<IP_MÁY_TÍNH>:4173`) kèm mã QR ngay trên terminal để điện thoại quét hoặc bấm vào là vào thẳng web.
+
+### Cách 2: Điện thoại dùng 4G/5G hoặc khác mạng Wi-Fi (Public HTTPS Link)
+
+Thêm cờ `--public` (Linux/macOS) hoặc `-Public` (Windows PowerShell):
+
+```bash
+./scripts/run-mobile-web.sh --public
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-mobile-web.ps1 -Public
+```
+
+Terminal sẽ sinh ra một đường link HTTPS công khai (ví dụ `https://xxxx.lhr.life` hoặc `https://xxxx.trycloudflare.com`). Gửi link này qua Zalo/Messenger/SMS cho bất kỳ điện thoại nào bấm vào là sử dụng được ngay cả giao diện lẫn API.
+
 ## Cấu trúc
 
 - `backend/`: REST Controller → Service → Repository → MySQL.

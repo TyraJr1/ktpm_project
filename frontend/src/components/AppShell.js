@@ -35,10 +35,27 @@ export function renderShell(root, auth, contentHtml, options = {}) {
   root.innerHTML = `
     <div class="app-layout">
       <aside class="sidebar">
-        <a class="brand brand--sidebar" href="${routeForRole(auth.role)}" data-link>
-          <span class="brand__mark">VP</span>
-          <span><strong>Văn Phòng Phẩm</strong><small>Hệ thống quản lý bán hàng</small></span>
-        </a>
+        <div class="sidebar__header">
+          <a class="brand brand--sidebar" href="${routeForRole(auth.role)}" data-link>
+            <span class="brand__mark">VP</span>
+            <span><strong>Văn Phòng Phẩm</strong><small>Hệ thống quản lý bán hàng</small></span>
+          </a>
+          <button
+            class="sidebar__toggle"
+            id="sidebar-menu-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-label="Mở menu điều hướng"
+          >
+            <svg class="sidebar__toggle-icon sidebar__toggle-icon--open" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+            <svg class="sidebar__toggle-icon sidebar__toggle-icon--close" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+            <span>Danh mục</span>
+          </button>
+        </div>
         <nav class="sidebar__nav" aria-label="Điều hướng chính">
           ${menuItems.map((item) => `<a class="nav-item ${active === item.label ? 'is-active' : ''}" href="${item.path}" data-link>${icon(item.icon)}<span>${item.label}</span></a>`).join('')}
         </nav>
@@ -80,4 +97,20 @@ export function renderShell(root, auth, contentHtml, options = {}) {
 
   root.querySelector('#header-logout').addEventListener('click', (event) => handleLogout(event.currentTarget));
   root.querySelector('#sidebar-logout').addEventListener('click', (event) => handleLogout(event.currentTarget));
+
+  const sidebar = root.querySelector('.sidebar');
+  const menuToggle = root.querySelector('#sidebar-menu-toggle');
+  if (sidebar && menuToggle) {
+    const setMenuOpen = (open) => {
+      sidebar.classList.toggle('is-open', open);
+      menuToggle.setAttribute('aria-expanded', String(open));
+      menuToggle.setAttribute('aria-label', open ? 'Đóng menu điều hướng' : 'Mở menu điều hướng');
+    };
+    menuToggle.addEventListener('click', () => {
+      setMenuOpen(!sidebar.classList.contains('is-open'));
+    });
+    sidebar.querySelectorAll('.sidebar__nav .nav-item').forEach((item) => {
+      item.addEventListener('click', () => setMenuOpen(false));
+    });
+  }
 }

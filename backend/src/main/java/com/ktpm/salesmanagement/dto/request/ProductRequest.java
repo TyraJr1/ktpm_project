@@ -12,6 +12,7 @@ public record ProductRequest(
         @NotBlank @Size(max = 200) String productName,
         @NotNull @DecimalMin("0.00") BigDecimal salePrice,
         @NotBlank @Size(max = 20) String status,
-        @Size(max = 500) String description
+        @Size(max = 500) String description,
+        @Size(max = 500) String imageUrl
 ) {
 }

@@ -1,6 +1,22 @@
 import { clearAuth, getAuth } from '../auth/authStore.js';
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+function resolveApiBaseUrl() {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim();
+  if (!configured) {
+    return '';
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    const isLocalClient = host === 'localhost' || host === '127.0.0.1';
+    const pointsToLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(configured);
+    if (!isLocalClient && pointsToLocalhost) {
+      return '';
+    }
+  }
+  return configured.replace(/\/+$/, '');
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 export class ApiError extends Error {
   constructor(status, message, payload = null) {
@@ -21,8 +37,9 @@ async function parseBody(response) {
 export async function apiRequest(path, options = {}) {
   const { method = 'GET', body, authenticated = false } = options;
   const headers = { Accept: 'application/json' };
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
 
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (body !== undefined && !isFormData) headers['Content-Type'] = 'application/json';
 
   if (authenticated) {
     const auth = getAuth();
@@ -34,7 +51,7 @@ export async function apiRequest(path, options = {}) {
     response = await fetch(`${API_BASE_URL}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : (isFormData ? body : JSON.stringify(body)),
     });
   } catch {
     throw new ApiError(0, 'Không thể kết nối tới máy chủ. Vui lòng thử lại.');
@@ -109,6 +126,16 @@ export function listProducts(params) {
 export function saveProduct(id, body) {
   return apiRequest(`/api/admin/products${id ? `/${id}` : ''}`, {
     method: id ? 'PUT' : 'POST', body, authenticated: true,
+  });
+}
+
+export function uploadProductImage(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiRequest('/api/admin/products/upload-image', {
+    method: 'POST',
+    body: formData,
+    authenticated: true,
   });
 }
 

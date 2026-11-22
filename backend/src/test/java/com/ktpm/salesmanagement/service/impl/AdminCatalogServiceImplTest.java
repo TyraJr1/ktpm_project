@@ -70,7 +70,7 @@ class AdminCatalogServiceImplTest {
 
     private ProductRequest request(Long categoryId) {
         return new ProductRequest(categoryId, " SP-01 ", "Bút bi", new BigDecimal("12000"),
-                "ACTIVE", null);
+                "ACTIVE", null, "/api/uploads/products/sample.png");
     }
 
     private Category category(Long id, String name, String status) {

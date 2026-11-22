@@ -68,6 +68,7 @@ public class InvoiceQueryServiceImpl implements InvoiceQueryService {
     private InvoiceLineResponse toLine(OrderDetail detail) {
         return new InvoiceLineResponse(detail.getProduct().getId(),
                 detail.getProduct().getProductCode(), detail.getProduct().getProductName(),
+                detail.getProduct().getImageUrl(),
                 detail.getQuantity(), detail.getUnitPrice(), detail.getLineTotal());
     }
 

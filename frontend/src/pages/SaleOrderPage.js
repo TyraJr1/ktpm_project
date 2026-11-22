@@ -7,6 +7,7 @@ import {
 } from '../api/client.js';
 import { renderSalesShell } from '../components/SalesShell.js';
 import { escapeHtml, formatCurrency, formatDateTime } from '../utils/format.js';
+import { renderProductMedia } from '../utils/productImage.js';
 
 function paymentLabel(method) {
   const map = { CASH: 'Tiền mặt', TRANSFER: 'Chuyển khoản', CARD: 'Thẻ' };
@@ -27,7 +28,7 @@ export async function renderSalesOrderPage(root, auth) {
       <div class="form-alert" id="pos-error" role="alert" hidden></div>
       <div class="form-alert" id="pos-success" role="status" hidden style="background:#f0fdf4;border-color:#86efac;color:#166534;"></div>
 
-      <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:20px;align-items:start;">
+      <div class="pos-layout">
         <div>
           <form class="data-filter" id="pos-product-filter">
             <input name="query" placeholder="Tìm sản phẩm theo mã (SP...) hoặc tên văn phòng phẩm">
@@ -190,7 +191,7 @@ export async function renderSalesOrderPage(root, auth) {
       return `
         <tr>
           <td><strong>${escapeHtml(item.productCode)}</strong></td>
-          <td>${escapeHtml(item.productName)}</td>
+          <td>${renderProductMedia(item.imageUrl, item.productName)}</td>
           <td>${escapeHtml(item.categoryName || '—')}</td>
           <td><strong>${formatCurrency(item.salePrice)}</strong></td>
           <td>
@@ -231,8 +232,7 @@ export async function renderSalesOrderPage(root, auth) {
       return `
         <tr>
           <td>
-            <strong>${escapeHtml(item.productName)}</strong><br>
-            <small>${escapeHtml(item.productCode)} (Tồn: ${item.stockQuantity})</small>
+            ${renderProductMedia(item.imageUrl, item.productName, `${item.productCode} (Tồn: ${item.stockQuantity})`, 'sm')}
           </td>
           <td>${formatCurrency(item.unitPrice)}</td>
           <td>
@@ -303,6 +303,7 @@ export async function renderSalesOrderPage(root, auth) {
         productId: product.id,
         productCode: product.productCode,
         productName: product.productName,
+        imageUrl: product.imageUrl || null,
         unitPrice: Number(product.salePrice),
         stockQuantity: maxStock,
         quantity: 1,
@@ -472,7 +473,7 @@ export async function renderSalesOrderPage(root, auth) {
               ${(result.items || []).map((line) => `
                 <tr>
                   <td>${escapeHtml(line.productCode)}</td>
-                  <td>${escapeHtml(line.productName)}</td>
+                  <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
                   <td>${line.quantity}</td>
                   <td>${formatCurrency(line.unitPrice)}</td>
                   <td><strong>${formatCurrency(line.lineTotal)}</strong></td>

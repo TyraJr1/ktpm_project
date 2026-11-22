@@ -13,6 +13,7 @@ public record ProductResponse(
         Integer stockQuantity,
         String status,
         String description,
+        String imageUrl,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {

@@ -37,6 +37,7 @@ CREATE TABLE products (
     stock_quantity INT NOT NULL,
     status VARCHAR(20) NOT NULL,
     description VARCHAR(500) NULL,
+    image_url VARCHAR(500) NULL,
     created_at DATETIME NULL,
     updated_at DATETIME NULL,
     CONSTRAINT pk_products PRIMARY KEY (product_id),

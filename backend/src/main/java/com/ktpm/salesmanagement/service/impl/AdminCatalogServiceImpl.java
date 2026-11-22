@@ -146,7 +146,7 @@ public class AdminCatalogServiceImpl implements AdminCatalogService {
     public PageResponse<InventoryItemResponse> listInventory(String query, String status, Pageable pageable) {
         return PageResponse.from(productRepository.search(optional(query), optionalStatus(status), pageable)
                 .map(product -> new InventoryItemResponse(product.getId(), product.getProductCode(),
-                        product.getProductName(), product.getCategory().getCategoryName(),
+                        product.getProductName(), product.getImageUrl(), product.getCategory().getCategoryName(),
                         product.getStockQuantity(), product.getStatus())));
     }
 
@@ -163,6 +163,7 @@ public class AdminCatalogServiceImpl implements AdminCatalogService {
         product.setSalePrice(request.salePrice());
         product.setStatus(normalizeStatus(request.status()));
         product.setDescription(optional(request.description()));
+        product.setImageUrl(optional(request.imageUrl()));
         product.setUpdatedAt(LocalDateTime.now());
     }
 
@@ -232,8 +233,8 @@ public class AdminCatalogServiceImpl implements AdminCatalogService {
         return new ProductResponse(product.getId(), product.getCategory().getId(),
                 product.getCategory().getCategoryName(), product.getProductCode(),
                 product.getProductName(), product.getSalePrice(), product.getStockQuantity(),
-                product.getStatus(), product.getDescription(), product.getCreatedAt(),
-                product.getUpdatedAt());
+                product.getStatus(), product.getDescription(), product.getImageUrl(),
+                product.getCreatedAt(), product.getUpdatedAt());
     }
 
     private SupplierResponse toSupplierResponse(Supplier supplier) {

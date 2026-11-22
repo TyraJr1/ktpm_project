@@ -6,6 +6,7 @@ import {
 } from '../api/client.js';
 import { renderSalesShell } from '../components/SalesShell.js';
 import { escapeHtml, formatCurrency, formatDateTime } from '../utils/format.js';
+import { renderProductMedia } from '../utils/productImage.js';
 import { displayName } from '../utils/userDisplay.js';
 
 function paymentLabel(method) {
@@ -165,7 +166,7 @@ export async function renderSalesDashboardPage(root, auth) {
               ${(item.lines || []).map((line) => `
                 <tr>
                   <td>${escapeHtml(line.productCode)}</td>
-                  <td>${escapeHtml(line.productName)}</td>
+                  <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
                   <td>${line.quantity}</td>
                   <td>${formatCurrency(line.unitPrice)}</td>
                   <td><strong>${formatCurrency(line.lineTotal)}</strong></td>

@@ -9,6 +9,7 @@ import {
 } from '../api/client.js';
 import { renderWarehouseShell } from '../components/WarehouseShell.js';
 import { escapeHtml, formatCurrency, formatDateTime } from '../utils/format.js';
+import { renderProductMedia } from '../utils/productImage.js';
 
 function statusBadge(status) {
   if (status === 'CONFIRMED') {
@@ -55,7 +56,7 @@ export async function renderWarehouseReceiptPage(root, auth) {
           <strong style="display:block;margin-bottom:10px;font-size:0.82rem;color:#1e293b;">
             Thêm sản phẩm vào phiếu nhập (Mỗi sản phẩm xuất hiện tối đa 1 dòng trên phiếu - DB-DECISION-07)
           </strong>
-          <div style="display:grid;grid-template-columns:1.5fr 140px 180px auto;gap:12px;align-items:end;">
+          <div class="receipt-picker-grid">
             <label style="font-size:0.72rem;font-weight:600;color:#40506a;">Sản phẩm (ACTIVE)
               <select id="receipt-product-picker" style="width:100%;margin-top:6px;padding:10px;border-radius:9px;border:1px solid #cdd7df;background:#fff;"></select>
             </label>
@@ -238,7 +239,7 @@ export async function renderWarehouseReceiptPage(root, auth) {
       return `
         <tr>
           <td><strong>${escapeHtml(line.productCode)}</strong></td>
-          <td>${escapeHtml(line.productName)}</td>
+          <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
           <td>${line.stockQuantity}</td>
           <td>
             <input
@@ -313,7 +314,7 @@ export async function renderWarehouseReceiptPage(root, auth) {
             ${lines.map((line) => `
               <tr>
                 <td><strong>${escapeHtml(line.productCode)}</strong></td>
-                <td>${escapeHtml(line.productName)}</td>
+                <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
                 <td><strong>+${line.quantity}</strong></td>
                 <td>${formatCurrency(line.purchasePrice)}</td>
                 <td><strong>${formatCurrency(line.lineTotal)}</strong></td>
@@ -468,6 +469,7 @@ export async function renderWarehouseReceiptPage(root, auth) {
         productId: prod.id,
         productCode: prod.productCode,
         productName: prod.productName,
+        imageUrl: prod.imageUrl || null,
         stockQuantity: prod.stockQuantity ?? 0,
         quantity: qty,
         purchasePrice: price,

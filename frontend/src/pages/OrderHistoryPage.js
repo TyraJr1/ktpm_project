@@ -5,6 +5,7 @@ import {
 } from '../api/client.js';
 import { renderSalesShell } from '../components/SalesShell.js';
 import { escapeHtml, formatCurrency, formatDateTime } from '../utils/format.js';
+import { renderProductMedia } from '../utils/productImage.js';
 
 function paymentLabel(method) {
   const map = { CASH: 'Tiền mặt', TRANSFER: 'Chuyển khoản', CARD: 'Thẻ' };
@@ -145,7 +146,7 @@ export async function renderOrderHistoryPage(root, auth) {
               ${(item.lines || []).map((line) => `
                 <tr>
                   <td>${escapeHtml(line.productCode)}</td>
-                  <td>${escapeHtml(line.productName)}</td>
+                  <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
                   <td>${line.quantity}</td>
                   <td>${formatCurrency(line.unitPrice)}</td>
                   <td><strong>${formatCurrency(line.lineTotal)}</strong></td>

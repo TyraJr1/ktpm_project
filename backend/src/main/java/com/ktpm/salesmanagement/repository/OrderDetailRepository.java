@@ -17,13 +17,14 @@ public interface OrderDetailRepository extends JpaRepository<OrderDetail, Long> 
             select d.product.id as productId,
                    d.product.productCode as productCode,
                    d.product.productName as productName,
+                   d.product.imageUrl as imageUrl,
                    sum(d.quantity) as totalQuantity
             from OrderDetail d, Invoice i
             where i.salesOrder = d.salesOrder
               and i.status = :status
               and i.invoiceDate >= :fromDate
               and i.invoiceDate < :toDate
-            group by d.product.id, d.product.productCode, d.product.productName
+            group by d.product.id, d.product.productCode, d.product.productName, d.product.imageUrl
             order by sum(d.quantity) desc, d.product.productCode asc
             """)
     List<TopSellingProductView> findTopSellingProducts(
