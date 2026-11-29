@@ -1,334 +1,557 @@
 package com.ktpm.salesmanagement.service.impl;
 
+import com.ktpm.salesmanagement.common.AuditLogService;
+import com.ktpm.salesmanagement.common.OperationRequestService;
+import com.ktpm.salesmanagement.common.StockAlertLevel;
+import com.ktpm.salesmanagement.common.ValidationRules;
+import com.ktpm.salesmanagement.common.VietnamTime;
+import com.ktpm.salesmanagement.dto.request.PurchaseReceiptConfirmRequest;
 import com.ktpm.salesmanagement.dto.request.PurchaseReceiptCreateRequest;
 import com.ktpm.salesmanagement.dto.request.PurchaseReceiptItemRequest;
+import com.ktpm.salesmanagement.dto.request.PurchaseReceiptUpdateRequest;
 import com.ktpm.salesmanagement.dto.request.StockAdjustmentRequest;
+import com.ktpm.salesmanagement.dto.request.StockAuditCheckRequest;
 import com.ktpm.salesmanagement.dto.request.StockOutboundRequest;
+import com.ktpm.salesmanagement.dto.response.CategoryResponse;
+import com.ktpm.salesmanagement.dto.response.OperationLookupResponse;
 import com.ktpm.salesmanagement.dto.response.PageResponse;
 import com.ktpm.salesmanagement.dto.response.ProductResponse;
 import com.ktpm.salesmanagement.dto.response.PurchaseReceiptDetailResponse;
 import com.ktpm.salesmanagement.dto.response.PurchaseReceiptLineResponse;
 import com.ktpm.salesmanagement.dto.response.PurchaseReceiptSummaryResponse;
-import com.ktpm.salesmanagement.dto.response.StockTransactionResponse;
+import com.ktpm.salesmanagement.dto.response.StockAdjustmentResponse;
+import com.ktpm.salesmanagement.dto.response.StockAuditCheckResponse;
+import com.ktpm.salesmanagement.dto.response.StockCheckpointResponse;
+import com.ktpm.salesmanagement.dto.response.StockMovementResponse;
 import com.ktpm.salesmanagement.dto.response.SupplierResponse;
 import com.ktpm.salesmanagement.dto.response.WarehouseDashboardResponse;
+import com.ktpm.salesmanagement.entity.Category;
+import com.ktpm.salesmanagement.entity.OperationRequest;
+import com.ktpm.salesmanagement.entity.OrderItem;
 import com.ktpm.salesmanagement.entity.Product;
 import com.ktpm.salesmanagement.entity.PurchaseReceipt;
-import com.ktpm.salesmanagement.entity.PurchaseReceiptDetail;
-import com.ktpm.salesmanagement.entity.StockTransaction;
+import com.ktpm.salesmanagement.entity.PurchaseReceiptItem;
+import com.ktpm.salesmanagement.entity.StockMovement;
 import com.ktpm.salesmanagement.entity.Supplier;
 import com.ktpm.salesmanagement.entity.User;
+import com.ktpm.salesmanagement.exception.AccountAccessDeniedException;
 import com.ktpm.salesmanagement.exception.BusinessRuleException;
+import com.ktpm.salesmanagement.exception.ConflictException;
 import com.ktpm.salesmanagement.exception.ResourceNotFoundException;
+import com.ktpm.salesmanagement.repository.CategoryRepository;
+import com.ktpm.salesmanagement.repository.OperationRequestRepository;
 import com.ktpm.salesmanagement.repository.ProductRepository;
-import com.ktpm.salesmanagement.repository.PurchaseReceiptDetailRepository;
+import com.ktpm.salesmanagement.repository.PurchaseReceiptItemRepository;
 import com.ktpm.salesmanagement.repository.PurchaseReceiptRepository;
-import com.ktpm.salesmanagement.repository.StockTransactionRepository;
+import com.ktpm.salesmanagement.repository.StockMovementRepository;
 import com.ktpm.salesmanagement.repository.SupplierRepository;
 import com.ktpm.salesmanagement.repository.UserRepository;
 import com.ktpm.salesmanagement.service.WarehouseService;
 import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-@Transactional
 public class WarehouseServiceImpl implements WarehouseService {
 
-    public static final String STATUS_ACTIVE = "ACTIVE";
-    public static final String RECEIPT_STATUS_PENDING = "PENDING";
-    public static final String RECEIPT_STATUS_CONFIRMED = "CONFIRMED";
-
-    public static final String TX_TYPE_INBOUND = "INBOUND";
-    public static final String TX_TYPE_OUTBOUND = "OUTBOUND";
-    public static final String TX_TYPE_ADJUSTMENT = "ADJUSTMENT";
-    public static final String TX_TYPE_SALE = "SALE";
-
-    private static final int LOW_STOCK_THRESHOLD = 10;
-    private static final Set<String> ALLOWED_ENTITY_STATUSES = Set.of("ACTIVE", "INACTIVE");
-    private static final Set<String> ALLOWED_RECEIPT_STATUSES = Set.of(RECEIPT_STATUS_PENDING, RECEIPT_STATUS_CONFIRMED);
-    private static final Set<String> ALLOWED_TX_TYPES = Set.of(
-            TX_TYPE_INBOUND, TX_TYPE_OUTBOUND, TX_TYPE_ADJUSTMENT, TX_TYPE_SALE
-    );
-    private static final DateTimeFormatter CODE_TIME_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    private static final String STATUS_ACTIVE = "ACTIVE";
+    private static final String RECEIPT_PENDING = "PENDING";
+    private static final String RECEIPT_CONFIRMED = "CONFIRMED";
+    private static final Set<String> RECEIPT_STATUSES = Set.of(RECEIPT_PENDING, RECEIPT_CONFIRMED);
+    private static final Set<String> MOVEMENT_TYPES = Set.of("IMPORT", "EXPORT", "SALE", "ADJUSTMENT");
+    private static final List<String> WAREHOUSE_OP_TYPES = List.of(
+            "RECEIPT_CREATE", "RECEIPT_UPDATE", "RECEIPT_CONFIRM", "STOCK_OUTBOUND", "STOCK_ADJUSTMENT");
+    private static final DateTimeFormatter CODE_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+    private static final SecureRandom CODE_RANDOM = new SecureRandom();
 
     private final ProductRepository productRepository;
+    private final CategoryRepository categoryRepository;
     private final SupplierRepository supplierRepository;
-    private final UserRepository userRepository;
     private final PurchaseReceiptRepository purchaseReceiptRepository;
-    private final PurchaseReceiptDetailRepository purchaseReceiptDetailRepository;
-    private final StockTransactionRepository stockTransactionRepository;
+    private final PurchaseReceiptItemRepository purchaseReceiptItemRepository;
+    private final StockMovementRepository stockMovementRepository;
+    private final UserRepository userRepository;
+    private final OperationRequestRepository operationRequestRepository;
+    private final OperationRequestService operationRequestService;
+    private final AuditLogService auditLogService;
+    private final TransactionTemplate transactionTemplate;
 
     public WarehouseServiceImpl(
             ProductRepository productRepository,
+            CategoryRepository categoryRepository,
             SupplierRepository supplierRepository,
-            UserRepository userRepository,
             PurchaseReceiptRepository purchaseReceiptRepository,
-            PurchaseReceiptDetailRepository purchaseReceiptDetailRepository,
-            StockTransactionRepository stockTransactionRepository
+            PurchaseReceiptItemRepository purchaseReceiptItemRepository,
+            StockMovementRepository stockMovementRepository,
+            UserRepository userRepository,
+            OperationRequestRepository operationRequestRepository,
+            OperationRequestService operationRequestService,
+            AuditLogService auditLogService,
+            PlatformTransactionManager transactionManager
     ) {
         this.productRepository = productRepository;
+        this.categoryRepository = categoryRepository;
         this.supplierRepository = supplierRepository;
-        this.userRepository = userRepository;
         this.purchaseReceiptRepository = purchaseReceiptRepository;
-        this.purchaseReceiptDetailRepository = purchaseReceiptDetailRepository;
-        this.stockTransactionRepository = stockTransactionRepository;
+        this.purchaseReceiptItemRepository = purchaseReceiptItemRepository;
+        this.stockMovementRepository = stockMovementRepository;
+        this.userRepository = userRepository;
+        this.operationRequestRepository = operationRequestRepository;
+        this.operationRequestService = operationRequestService;
+        this.auditLogService = auditLogService;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     @Override
     @Transactional(readOnly = true)
     public WarehouseDashboardResponse getDashboard() {
-        LocalDate today = LocalDate.now();
-        LocalDateTime startOfToday = today.atStartOfDay();
-        LocalDateTime endOfToday = today.atTime(LocalTime.MAX);
-
         long totalProducts = productRepository.count();
-        long totalActiveProducts = productRepository.countByStatus(STATUS_ACTIVE);
-        long lowStockCount = productRepository.countByStockQuantityLessThanEqual(LOW_STOCK_THRESHOLD);
-        long outOfStockCount = productRepository.countByStockQuantityLessThanEqual(0);
-        long pendingReceiptCount = purchaseReceiptRepository.countByStatus(RECEIPT_STATUS_PENDING);
-        long confirmedReceiptCountToday = purchaseReceiptRepository.countByStatusAndReceiptDateBetween(
-                RECEIPT_STATUS_CONFIRMED, startOfToday, endOfToday
-        );
-        BigDecimal confirmedImportCostToday = purchaseReceiptRepository.sumTotalCostByStatusAndDateRange(
-                RECEIPT_STATUS_CONFIRMED, startOfToday, endOfToday
-        );
-        if (confirmedImportCostToday == null) {
-            confirmedImportCostToday = BigDecimal.ZERO;
-        }
-        long todayTransactionCount = stockTransactionRepository.countByTransactionDateBetween(
-                startOfToday, endOfToday
-        );
-        long activeSupplierCount = supplierRepository.countByStatus(STATUS_ACTIVE);
-
-        List<PurchaseReceiptSummaryResponse> recentReceipts = purchaseReceiptRepository.search(
-                        null, null, null, null, null,
-                        PageRequest.of(0, 8, Sort.by(Sort.Direction.DESC, "receiptDate"))
-                )
-                .map(this::toReceiptSummaryResponse)
-                .getContent();
-
-        List<StockTransactionResponse> recentTransactions = stockTransactionRepository.search(
-                        null, null, null, null, null,
-                        PageRequest.of(0, 8, Sort.by(Sort.Direction.DESC, "transactionDate"))
-                )
-                .map(this::toStockTransactionResponse)
+        long totalStockQuantity = productRepository.sumTotalStockQuantity();
+        long outOfStock = productRepository.countOutOfStock();
+        long lowStock = productRepository.countLowStock();
+        long anomalyStock = productRepository.countNegativeStock();
+        long pendingReceipts = purchaseReceiptRepository.countByStatus(RECEIPT_PENDING);
+        List<StockMovementResponse> recentMovements = stockMovementRepository
+                .search(null, null, null, null, null, PageRequest.of(0, 10))
+                .map(this::toMovementResponse)
                 .getContent();
 
         return new WarehouseDashboardResponse(
+                VietnamTime.nowUtc(),
                 totalProducts,
-                totalActiveProducts,
-                lowStockCount,
-                outOfStockCount,
-                pendingReceiptCount,
-                confirmedReceiptCountToday,
-                confirmedImportCostToday,
-                todayTransactionCount,
-                activeSupplierCount,
-                recentReceipts,
-                recentTransactions
+                totalStockQuantity,
+                outOfStock,
+                lowStock,
+                anomalyStock,
+                pendingReceipts,
+                recentMovements
         );
     }
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<ProductResponse> listProducts(String query, String status, Pageable pageable) {
+    public PageResponse<ProductResponse> listProducts(
+            String query,
+            Long categoryId,
+            String status,
+            String alertLevel,
+            Pageable pageable
+    ) {
         return PageResponse.from(
-                productRepository.search(blankToNull(query), normalizeOptionalEntityStatus(status), pageable)
-                        .map(this::toProductResponse)
+                productRepository.search(
+                        ValidationRules.blankToNull(query),
+                        categoryId,
+                        ValidationRules.normalizeOptionalEntityStatus(status),
+                        StockAlertLevel.normalizeOptionalFilter(alertLevel),
+                        pageable
+                ).map(this::toProductResponse)
         );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CategoryResponse> listCategories() {
+        return categoryRepository.search(null, null, PageRequest.of(0, 500)).getContent().stream()
+                .map(c -> new CategoryResponse(
+                        c.getId(),
+                        c.getName(),
+                        c.getStatus(),
+                        productRepository.countByCategory_Id(c.getId()),
+                        c.getRowVersion(),
+                        c.getCreatedAt(),
+                        c.getUpdatedAt()
+                ))
+                .toList();
     }
 
     @Override
     @Transactional(readOnly = true)
     public PageResponse<SupplierResponse> listSuppliers(String query, String status, Pageable pageable) {
         return PageResponse.from(
-                supplierRepository.search(blankToNull(query), normalizeOptionalEntityStatus(status), pageable)
-                        .map(this::toSupplierResponse)
+                supplierRepository.search(
+                        ValidationRules.blankToNull(query),
+                        ValidationRules.normalizeOptionalEntityStatus(status),
+                        pageable
+                ).map(this::toSupplierResponse)
         );
     }
 
     @Override
-    public PurchaseReceiptDetailResponse createPurchaseReceipt(PurchaseReceiptCreateRequest request, Long staffUserId) {
-        if (request == null || request.items() == null || request.items().isEmpty()) {
-            throw new BusinessRuleException("Phiếu nhập phải có ít nhất một sản phẩm.");
-        }
-        if (request.supplierId() == null) {
-            throw new BusinessRuleException("Phiếu nhập phải có nhà cung cấp hợp lệ.");
-        }
-        User staff = requireStaffUser(staffUserId);
+    public PurchaseReceiptDetailResponse createPurchaseReceipt(PurchaseReceiptCreateRequest request, Long actorId) {
+        Map<Long, MergedReceiptLine> merged = mergeAndValidateReceiptItems(request.items());
+        Map<String, Object> sanitizedReq = new LinkedHashMap<>();
+        sanitizedReq.put("supplierId", request.supplierId());
+        sanitizedReq.put("items", toSanitizedItems(merged));
 
-        Supplier supplier = supplierRepository.findById(request.supplierId())
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhà cung cấp."));
-        if (!STATUS_ACTIVE.equalsIgnoreCase(supplier.getStatus())) {
-            throw new BusinessRuleException(
-                    "Nhà cung cấp \"" + supplier.getSupplierName() + "\" hiện đã ngừng hoạt động, không thể lập phiếu nhập."
-            );
+        var acquire = operationRequestService.acquire(
+                request.operationRequestId(), "RECEIPT_CREATE", actorId, null, null, sanitizedReq);
+        if (acquire.alreadySucceeded()) {
+            return operationRequestService.deserializeResult(
+                    acquire.cachedResultJson(), PurchaseReceiptDetailResponse.class);
         }
 
-        Set<Long> seenProductIds = new HashSet<>();
-        List<Product> productsInOrder = new ArrayList<>();
-        BigDecimal totalCost = BigDecimal.ZERO;
+        try {
+            return transactionTemplate.execute(status -> {
+                User actor = requireActiveWarehouseActor(actorId);
+                Supplier supplier = supplierRepository.findById(request.supplierId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhà cung cấp."));
+                if (!STATUS_ACTIVE.equals(supplier.getStatus())) {
+                    throw new BusinessRuleException(
+                            "Nhà cung cấp \"" + supplier.getName() + "\" đã ngừng hợp tác, không thể lập phiếu nhập.");
+                }
 
-        for (PurchaseReceiptItemRequest item : request.items()) {
-            if (item == null || item.productId() == null) {
-                throw new BusinessRuleException("Sản phẩm trong phiếu nhập không hợp lệ.");
-            }
-            if (!seenProductIds.add(item.productId())) {
-                throw new BusinessRuleException(
-                        "Một sản phẩm không được xuất hiện nhiều lần trong cùng một phiếu nhập. Vui lòng gộp số lượng trên một dòng."
+                List<Long> sortedProductIds = new ArrayList<>(merged.keySet());
+                Map<Long, Product> productMap = productRepository.findAllById(sortedProductIds).stream()
+                        .collect(Collectors.toMap(Product::getId, p -> p));
+
+                List<PurchaseReceiptItem> itemEntities = new ArrayList<>();
+                BigDecimal totalAmount = BigDecimal.ZERO;
+
+                for (Long productId : sortedProductIds) {
+                    MergedReceiptLine line = merged.get(productId);
+                    Product product = productMap.get(productId);
+                    if (product == null) {
+                        throw new ResourceNotFoundException("Không tìm thấy sản phẩm có ID = " + productId);
+                    }
+                    if (!STATUS_ACTIVE.equals(product.getStatus())) {
+                        throw new BusinessRuleException(
+                                "Sản phẩm \"" + product.getName() + "\" đã ngừng kinh doanh, không thể đưa vào phiếu nhập.");
+                    }
+                    BigDecimal lineTotal = line.unitCost.multiply(BigDecimal.valueOf(line.quantity));
+                    totalAmount = totalAmount.add(lineTotal);
+
+                    PurchaseReceiptItem item = new PurchaseReceiptItem();
+                    item.setProduct(product);
+                    item.setProductCode(product.getCode());
+                    item.setProductName(product.getName());
+                    item.setUnit(product.getUnit());
+                    item.setQuantity(line.quantity);
+                    item.setUnitCost(line.unitCost);
+                    itemEntities.add(item);
+                }
+
+                totalAmount = ValidationRules.validateVndAmount(totalAmount, "Tổng giá trị phiếu nhập");
+                Instant now = VietnamTime.nowUtc();
+
+                PurchaseReceipt receipt = new PurchaseReceipt();
+                receipt.setReceiptCode(generateUniqueReceiptCode());
+                receipt.setSupplier(supplier);
+                receipt.setCreatedBy(actor);
+                receipt.setConfirmedBy(null);
+                receipt.setTotalAmount(totalAmount);
+                receipt.setStatus(RECEIPT_PENDING);
+                receipt.setRowVersion(0L);
+                receipt.setCreatedAt(now);
+                receipt.setUpdatedAt(now);
+                receipt.setConfirmedAt(null);
+                PurchaseReceipt savedReceipt = purchaseReceiptRepository.saveAndFlush(receipt);
+
+                for (PurchaseReceiptItem item : itemEntities) {
+                    item.setReceipt(savedReceipt);
+                }
+                purchaseReceiptItemRepository.saveAllAndFlush(itemEntities);
+
+                PurchaseReceiptDetailResponse response = toReceiptDetail(savedReceipt);
+                operationRequestService.markSucceededInCurrentTransaction(
+                        acquire.operationRequestId(), null, savedReceipt.getId(), response);
+                auditLogService.record(
+                        acquire.operationRequestId(),
+                        actorId,
+                        "RECEIPT_CREATE",
+                        "PURCHASE_RECEIPT",
+                        savedReceipt.getReceiptCode(),
+                        OperationRequestService.STATUS_SUCCEEDED,
+                        Map.of(
+                                "receiptCode", savedReceipt.getReceiptCode(),
+                                "supplierId", supplier.getId(),
+                                "totalAmount", savedReceipt.getTotalAmount(),
+                                "itemCount", itemEntities.size()
+                        )
                 );
-            }
-            if (item.quantity() == null || item.quantity() <= 0) {
-                throw new BusinessRuleException("Số lượng nhập phải lớn hơn 0.");
-            }
-            if (item.purchasePrice() == null || item.purchasePrice().compareTo(BigDecimal.ZERO) < 0) {
-                throw new BusinessRuleException("Giá nhập phải lớn hơn hoặc bằng 0.");
-            }
-
-            Product product = productRepository.findById(item.productId())
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sản phẩm trong phiếu nhập."));
-            if (!STATUS_ACTIVE.equalsIgnoreCase(product.getStatus())) {
-                throw new BusinessRuleException(
-                        "Sản phẩm \"" + product.getProductName() + "\" hiện đã ngừng hoạt động, không thể nhập kho."
-                );
-            }
-
-            BigDecimal lineTotal = item.purchasePrice().multiply(BigDecimal.valueOf(item.quantity()));
-            totalCost = totalCost.add(lineTotal);
-            productsInOrder.add(product);
+                return response;
+            });
+        } catch (RuntimeException exception) {
+            operationRequestService.markFailedNoCommit(
+                    acquire.operationRequestId(), actorId, extractErrorCode(exception), exception.getMessage(), null);
+            throw exception;
         }
-
-        LocalDateTime now = LocalDateTime.now();
-
-        PurchaseReceipt receipt = new PurchaseReceipt();
-        receipt.setReceiptCode(generateUniqueReceiptCode(now));
-        receipt.setSupplier(supplier);
-        receipt.setCreatedBy(staff);
-        receipt.setReceiptDate(now);
-        receipt.setTotalCost(totalCost);
-        receipt.setStatus(RECEIPT_STATUS_PENDING);
-        receipt.setNote(blankToNull(request.note()));
-        receipt.setCreatedAt(now);
-        PurchaseReceipt savedReceipt = purchaseReceiptRepository.save(receipt);
-
-        List<PurchaseReceiptDetail> savedDetails = new ArrayList<>();
-        for (int i = 0; i < request.items().size(); i++) {
-            PurchaseReceiptItemRequest item = request.items().get(i);
-            Product product = productsInOrder.get(i);
-            BigDecimal lineTotal = item.purchasePrice().multiply(BigDecimal.valueOf(item.quantity()));
-
-            PurchaseReceiptDetail detail = new PurchaseReceiptDetail();
-            detail.setPurchaseReceipt(savedReceipt);
-            detail.setProduct(product);
-            detail.setQuantity(item.quantity());
-            detail.setPurchasePrice(item.purchasePrice());
-            detail.setLineTotal(lineTotal);
-            savedDetails.add(purchaseReceiptDetailRepository.save(detail));
-        }
-
-        if (Boolean.TRUE.equals(request.confirmImmediately())) {
-            applyReceiptConfirmation(savedReceipt, savedDetails, staff, now);
-        }
-
-        return buildReceiptDetailResponse(savedReceipt, savedDetails);
     }
 
     @Override
-    public PurchaseReceiptDetailResponse confirmPurchaseReceipt(Long receiptId, Long staffUserId) {
-        if (receiptId == null) {
-            throw new BusinessRuleException("Mã phiếu nhập không hợp lệ.");
-        }
-        User staff = requireStaffUser(staffUserId);
+    public PurchaseReceiptDetailResponse updatePurchaseReceipt(
+            Long receiptId,
+            PurchaseReceiptUpdateRequest request,
+            Long actorId
+    ) {
+        Map<Long, MergedReceiptLine> merged = mergeAndValidateReceiptItems(request.items());
+        Map<String, Object> sanitizedReq = new LinkedHashMap<>();
+        sanitizedReq.put("receiptId", receiptId);
+        sanitizedReq.put("rowVersion", request.rowVersion());
+        sanitizedReq.put("items", toSanitizedItems(merged));
 
-        PurchaseReceipt receipt = purchaseReceiptRepository.findDetailById(receiptId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập kho."));
-
-        if (RECEIPT_STATUS_CONFIRMED.equalsIgnoreCase(receipt.getStatus())) {
-            throw new BusinessRuleException(
-                    "Phiếu nhập \"" + receipt.getReceiptCode() + "\" đã được xác nhận trước đó. Phiếu nhập chỉ được xác nhận một lần."
-            );
-        }
-        if (!RECEIPT_STATUS_PENDING.equalsIgnoreCase(receipt.getStatus())) {
-            throw new BusinessRuleException("Trạng thái phiếu nhập không hợp lệ để xác nhận.");
-        }
-        if (receipt.getSupplier() == null || !STATUS_ACTIVE.equalsIgnoreCase(receipt.getSupplier().getStatus())) {
-            throw new BusinessRuleException("Nhà cung cấp của phiếu nhập không tồn tại hoặc đã ngừng hoạt động.");
+        var acquire = operationRequestService.acquire(
+                request.operationRequestId(), "RECEIPT_UPDATE", actorId, null, receiptId, sanitizedReq);
+        if (acquire.alreadySucceeded()) {
+            return operationRequestService.deserializeResult(
+                    acquire.cachedResultJson(), PurchaseReceiptDetailResponse.class);
         }
 
-        List<PurchaseReceiptDetail> details = purchaseReceiptDetailRepository
-                .findByPurchaseReceiptIdOrderByIdAsc(receipt.getId());
-        if (details.isEmpty()) {
-            throw new BusinessRuleException("Phiếu nhập không có sản phẩm nào, không thể xác nhận.");
-        }
+        try {
+            return transactionTemplate.execute(status -> {
+                requireActiveWarehouseActor(actorId);
+                PurchaseReceipt receipt = purchaseReceiptRepository.findByIdForUpdate(receiptId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập hàng."));
+                if (!RECEIPT_PENDING.equals(receipt.getStatus())) {
+                    throw new ConflictException("RECEIPT_ALREADY_CONFIRMED",
+                            "Phiếu nhập đã xác nhận chỉ được xem, không thể chỉnh sửa.");
+                }
+                if (!Objects.equals(receipt.getRowVersion(), request.rowVersion())) {
+                    throw new ConflictException("ROW_VERSION_MISMATCH",
+                            "Phiếu nhập đã được cập nhật bởi phiên khác. Vui lòng tải lại chi tiết phiếu trước khi sửa.");
+                }
 
-        LocalDateTime now = LocalDateTime.now();
-        applyReceiptConfirmation(receipt, details, staff, now);
-        return buildReceiptDetailResponse(receipt, details);
+                Supplier supplier = supplierRepository.findByIdForUpdate(receipt.getSupplier().getId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhà cung cấp."));
+                if (!STATUS_ACTIVE.equals(supplier.getStatus())) {
+                    throw new ConflictException("SUPPLIER_INACTIVE",
+                            "Nhà cung cấp của phiếu nhập đã ngừng hợp tác. Vui lòng báo Quản lý trước khi xử lý tiếp.");
+                }
+
+                List<Long> sortedProductIds = new ArrayList<>(merged.keySet());
+                Map<Long, Product> productMap = productRepository.findAllById(sortedProductIds).stream()
+                        .collect(Collectors.toMap(Product::getId, p -> p));
+
+                List<PurchaseReceiptItem> itemEntities = new ArrayList<>();
+                BigDecimal totalAmount = BigDecimal.ZERO;
+
+                for (Long productId : sortedProductIds) {
+                    MergedReceiptLine line = merged.get(productId);
+                    Product product = productMap.get(productId);
+                    if (product == null) {
+                        throw new ResourceNotFoundException("Không tìm thấy sản phẩm có ID = " + productId);
+                    }
+                    if (!STATUS_ACTIVE.equals(product.getStatus())) {
+                        throw new BusinessRuleException(
+                                "Sản phẩm \"" + product.getName() + "\" đã ngừng kinh doanh.");
+                    }
+                    totalAmount = totalAmount.add(line.unitCost.multiply(BigDecimal.valueOf(line.quantity)));
+
+                    PurchaseReceiptItem item = new PurchaseReceiptItem();
+                    item.setReceipt(receipt);
+                    item.setProduct(product);
+                    item.setProductCode(product.getCode());
+                    item.setProductName(product.getName());
+                    item.setUnit(product.getUnit());
+                    item.setQuantity(line.quantity);
+                    item.setUnitCost(line.unitCost);
+                    itemEntities.add(item);
+                }
+
+                totalAmount = ValidationRules.validateVndAmount(totalAmount, "Tổng giá trị phiếu nhập");
+
+                // Flush delete BEFORE inserting replacement items to avoid unique (receipt_id, product_id) violation
+                purchaseReceiptItemRepository.deleteByReceipt_Id(receipt.getId());
+                purchaseReceiptItemRepository.flush();
+                purchaseReceiptItemRepository.saveAllAndFlush(itemEntities);
+
+                receipt.setTotalAmount(totalAmount);
+                receipt.setRowVersion(receipt.getRowVersion() + 1L);
+                receipt.setUpdatedAt(VietnamTime.nowUtc());
+                PurchaseReceipt saved = purchaseReceiptRepository.saveAndFlush(receipt);
+
+                PurchaseReceiptDetailResponse response = toReceiptDetail(saved);
+                operationRequestService.markSucceededInCurrentTransaction(
+                        acquire.operationRequestId(), null, saved.getId(), response);
+                auditLogService.record(
+                        acquire.operationRequestId(),
+                        actorId,
+                        "RECEIPT_UPDATE",
+                        "PURCHASE_RECEIPT",
+                        saved.getReceiptCode(),
+                        OperationRequestService.STATUS_SUCCEEDED,
+                        Map.of(
+                                "receiptCode", saved.getReceiptCode(),
+                                "totalAmount", saved.getTotalAmount(),
+                                "rowVersion", saved.getRowVersion(),
+                                "itemCount", itemEntities.size()
+                        )
+                );
+                return response;
+            });
+        } catch (RuntimeException exception) {
+            operationRequestService.markFailedNoCommit(
+                    acquire.operationRequestId(), actorId, extractErrorCode(exception), exception.getMessage(), null);
+            throw exception;
+        }
     }
 
-    private void applyReceiptConfirmation(
-            PurchaseReceipt receipt,
-            List<PurchaseReceiptDetail> details,
-            User staff,
-            LocalDateTime now
+    @Override
+    public PurchaseReceiptDetailResponse confirmPurchaseReceipt(
+            Long receiptId,
+            PurchaseReceiptConfirmRequest request,
+            Long actorId
     ) {
-        BigDecimal totalCost = BigDecimal.ZERO;
-        for (PurchaseReceiptDetail detail : details) {
-            if (detail.getQuantity() == null || detail.getQuantity() <= 0) {
-                throw new BusinessRuleException("Tất cả số lượng nhập trong phiếu phải lớn hơn 0.");
-            }
-            Product product = detail.getProduct();
-            if (product == null) {
-                throw new ResourceNotFoundException("Sản phẩm trong phiếu nhập không tồn tại.");
-            }
-            BigDecimal lineTotal = detail.getLineTotal();
-            if (lineTotal == null && detail.getPurchasePrice() != null) {
-                lineTotal = detail.getPurchasePrice().multiply(BigDecimal.valueOf(detail.getQuantity()));
-                detail.setLineTotal(lineTotal);
-            }
-            if (lineTotal != null) {
-                totalCost = totalCost.add(lineTotal);
-            }
+        Map<String, Object> sanitizedReq = new LinkedHashMap<>();
+        sanitizedReq.put("receiptId", receiptId);
+        sanitizedReq.put("rowVersion", request.rowVersion());
 
-            int stockBefore = product.getStockQuantity() == null ? 0 : product.getStockQuantity();
-            int stockAfter = stockBefore + detail.getQuantity();
-
-            product.setStockQuantity(stockAfter);
-            product.setUpdatedAt(now);
-            productRepository.save(product);
-
-            StockTransaction stockTx = new StockTransaction();
-            stockTx.setProduct(product);
-            stockTx.setCreatedBy(staff);
-            stockTx.setPurchaseReceipt(receipt);
-            stockTx.setSalesOrder(null);
-            stockTx.setTransactionType(TX_TYPE_INBOUND);
-            stockTx.setQuantityBefore(stockBefore);
-            stockTx.setQuantityChange(detail.getQuantity());
-            stockTx.setQuantityAfter(stockAfter);
-            stockTx.setReason("Nhập kho theo phiếu " + receipt.getReceiptCode());
-            stockTx.setTransactionDate(now);
-            stockTransactionRepository.save(stockTx);
+        var acquire = operationRequestService.acquire(
+                request.operationRequestId(), "RECEIPT_CONFIRM", actorId, null, receiptId, sanitizedReq);
+        if (acquire.alreadySucceeded()) {
+            return operationRequestService.deserializeResult(
+                    acquire.cachedResultJson(), PurchaseReceiptDetailResponse.class);
         }
 
-        receipt.setTotalCost(totalCost);
-        receipt.setReceiptDate(now);
-        receipt.setStatus(RECEIPT_STATUS_CONFIRMED);
-        purchaseReceiptRepository.save(receipt);
+        try {
+            return transactionTemplate.execute(status -> {
+                User actor = requireActiveWarehouseActor(actorId);
+                PurchaseReceipt receipt = purchaseReceiptRepository.findByIdForUpdate(receiptId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập hàng."));
+
+                // Idempotent/concurrent confirmation protection (NH-03)
+                if (RECEIPT_CONFIRMED.equals(receipt.getStatus())) {
+                    PurchaseReceiptDetailResponse existing = toReceiptDetail(receipt);
+                    operationRequestService.markSucceededInCurrentTransaction(
+                            acquire.operationRequestId(), null, receipt.getId(), existing);
+                    return existing;
+                }
+
+                if (!Objects.equals(receipt.getRowVersion(), request.rowVersion())) {
+                    throw new ConflictException("ROW_VERSION_MISMATCH",
+                            "Phiếu nhập đã thay đổi trước khi xác nhận. Vui lòng tải lại phiếu và đối chiếu hàng thực tế.");
+                }
+
+                List<PurchaseReceiptItem> items = purchaseReceiptItemRepository
+                        .findByReceipt_IdOrderByProduct_IdAsc(receipt.getId());
+                if (items.isEmpty()) {
+                    throw new ConflictException("EMPTY_RECEIPT",
+                            "Phiếu nhập không có dòng hàng hợp lệ, không thể xác nhận.");
+                }
+
+                Supplier supplier = supplierRepository.findByIdForUpdate(receipt.getSupplier().getId())
+                        .orElseThrow(() -> new ConflictException("SUPPLIER_NOT_FOUND",
+                                "Nhà cung cấp của phiếu nhập không tồn tại."));
+                if (!STATUS_ACTIVE.equals(supplier.getStatus())) {
+                    throw new ConflictException("SUPPLIER_INACTIVE",
+                            "Nhà cung cấp \"" + supplier.getName() + "\" đã ngừng hợp tác, không thể xác nhận nhập kho.");
+                }
+
+                List<Long> sortedProductIds = items.stream()
+                        .map(i -> i.getProduct().getId())
+                        .distinct()
+                        .sorted()
+                        .toList();
+                Map<Long, Product> lockedProducts = productRepository.findAllByIdInOrderByIdAscForUpdate(sortedProductIds)
+                        .stream()
+                        .collect(Collectors.toMap(Product::getId, p -> p));
+
+                BigDecimal recomputedTotal = BigDecimal.ZERO;
+                for (PurchaseReceiptItem item : items) {
+                    Product product = lockedProducts.get(item.getProduct().getId());
+                    if (product == null) {
+                        throw new ConflictException("PRODUCT_NOT_FOUND",
+                                "Sản phẩm \"" + item.getProductName() + "\" không còn tồn tại.");
+                    }
+                    if (!STATUS_ACTIVE.equals(product.getStatus())) {
+                        throw new ConflictException("PRODUCT_INACTIVE",
+                                "Sản phẩm \"" + product.getName() + "\" đã ngừng kinh doanh, không thể xác nhận nhập.");
+                    }
+                    if (item.getQuantity() == null || item.getQuantity() <= 0) {
+                        throw new ConflictException("INVALID_QUANTITY", "Số lượng nhập phải là số nguyên dương.");
+                    }
+                    if (item.getUnitCost() == null || item.getUnitCost().compareTo(BigDecimal.ZERO) < 0) {
+                        throw new ConflictException("INVALID_COST", "Đơn giá nhập không được âm.");
+                    }
+                    recomputedTotal = recomputedTotal.add(
+                            item.getUnitCost().multiply(BigDecimal.valueOf(item.getQuantity())));
+                }
+
+                if (recomputedTotal.compareTo(receipt.getTotalAmount()) != 0) {
+                    throw new ConflictException("RECEIPT_TOTAL_MISMATCH",
+                            "Tổng giá trị phiếu nhập không khớp tổng thành tiền các dòng hàng.");
+                }
+
+                Instant now = VietnamTime.nowUtc();
+                OperationRequest opRef = operationRequestRepository.getReferenceById(acquire.operationRequestId());
+
+                for (PurchaseReceiptItem item : items) {
+                    Product product = lockedProducts.get(item.getProduct().getId());
+                    int stockBefore = product.getStockQuantity();
+                    long stockAfterLong = (long) stockBefore + item.getQuantity();
+                    if (stockAfterLong > Integer.MAX_VALUE) {
+                        throw new BusinessRuleException("Số lượng tồn kho sau khi nhập vượt quá giới hạn lưu trữ.");
+                    }
+                    int stockAfter = (int) stockAfterLong;
+                    long nextStockVersion = product.getStockVersion() + 1L;
+
+                    // Preserve salePrice when importing stock (NH-01)
+                    product.setStockQuantity(stockAfter);
+                    product.setStockVersion(nextStockVersion);
+                    product.setUpdatedAt(now);
+                    productRepository.save(product);
+
+                    StockMovement movement = new StockMovement();
+                    movement.setProduct(product);
+                    movement.setOperationRequest(opRef);
+                    movement.setMovementType("IMPORT");
+                    movement.setStockBefore(stockBefore);
+                    movement.setQuantityChange(item.getQuantity());
+                    movement.setStockAfter(stockAfter);
+                    movement.setStockVersionAfter(nextStockVersion);
+                    movement.setReceiptItem(item);
+                    movement.setPerformedBy(actor);
+                    movement.setCreatedAt(now);
+                    stockMovementRepository.save(movement);
+                }
+
+                receipt.setStatus(RECEIPT_CONFIRMED);
+                receipt.setConfirmedBy(actor);
+                receipt.setConfirmedAt(now);
+                receipt.setRowVersion(receipt.getRowVersion() + 1L);
+                receipt.setUpdatedAt(now);
+                PurchaseReceipt saved = purchaseReceiptRepository.saveAndFlush(receipt);
+
+                PurchaseReceiptDetailResponse response = toReceiptDetail(saved);
+                operationRequestService.markSucceededInCurrentTransaction(
+                        acquire.operationRequestId(), null, saved.getId(), response);
+                auditLogService.record(
+                        acquire.operationRequestId(),
+                        actorId,
+                        "RECEIPT_CONFIRM",
+                        "PURCHASE_RECEIPT",
+                        saved.getReceiptCode(),
+                        OperationRequestService.STATUS_SUCCEEDED,
+                        Map.of(
+                                "receiptCode", saved.getReceiptCode(),
+                                "totalAmount", saved.getTotalAmount(),
+                                "itemCount", items.size()
+                        )
+                );
+                return response;
+            });
+        } catch (RuntimeException exception) {
+            operationRequestService.markFailedNoCommit(
+                    acquire.operationRequestId(), actorId, extractErrorCode(exception), exception.getMessage(), null);
+            throw exception;
+        }
     }
 
     @Override
@@ -341,14 +564,20 @@ public class WarehouseServiceImpl implements WarehouseService {
             LocalDate toDate,
             Pageable pageable
     ) {
-        validateDateRange(fromDate, toDate);
-        LocalDateTime start = fromDate != null ? fromDate.atStartOfDay() : null;
-        LocalDateTime end = toDate != null ? toDate.atTime(LocalTime.MAX) : null;
+        VietnamTime.validateDateRange(fromDate, toDate);
         String normalizedStatus = normalizeOptionalReceiptStatus(status);
+        Instant from = VietnamTime.startOfDayUtc(fromDate);
+        Instant toExclusive = VietnamTime.endExclusiveOfDayUtc(toDate);
 
         return PageResponse.from(
-                purchaseReceiptRepository.search(blankToNull(query), supplierId, normalizedStatus, start, end, pageable)
-                        .map(this::toReceiptSummaryResponse)
+                purchaseReceiptRepository.search(
+                        ValidationRules.blankToNull(query),
+                        supplierId,
+                        normalizedStatus,
+                        from,
+                        toExclusive,
+                        pageable
+                ).map(this::toReceiptSummary)
         );
     }
 
@@ -356,278 +585,525 @@ public class WarehouseServiceImpl implements WarehouseService {
     @Transactional(readOnly = true)
     public PurchaseReceiptDetailResponse getPurchaseReceiptDetail(Long receiptId) {
         PurchaseReceipt receipt = purchaseReceiptRepository.findDetailById(receiptId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập kho."));
-        List<PurchaseReceiptDetail> details = purchaseReceiptDetailRepository
-                .findByPurchaseReceiptIdOrderByIdAsc(receipt.getId());
-        return buildReceiptDetailResponse(receipt, details);
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập hàng."));
+        return toReceiptDetail(receipt);
     }
 
     @Override
-    public StockTransactionResponse createOutboundTransaction(StockOutboundRequest request, Long staffUserId) {
-        if (request == null || request.productId() == null) {
-            throw new BusinessRuleException("Vui lòng chọn sản phẩm cần xuất kho.");
-        }
-        if (request.quantity() == null || request.quantity() <= 0) {
-            throw new BusinessRuleException("Số lượng xuất kho phải lớn hơn 0.");
-        }
-        String reason = blankToNull(request.reason());
-        if (reason == null) {
-            throw new BusinessRuleException("Vui lòng nhập lý do xuất kho rõ ràng.");
-        }
-        User staff = requireStaffUser(staffUserId);
+    public StockMovementResponse createOutboundTransaction(StockOutboundRequest request, Long actorId) {
+        String reason = ValidationRules.validateReason(request.reason());
+        Map<String, Object> sanitizedReq = new LinkedHashMap<>();
+        sanitizedReq.put("productId", request.productId());
+        sanitizedReq.put("quantity", request.quantity());
+        sanitizedReq.put("reason", reason);
 
-        Product product = productRepository.findById(request.productId())
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sản phẩm cần xuất kho."));
-
-        int stockBefore = product.getStockQuantity() == null ? 0 : product.getStockQuantity();
-        int exportQty = request.quantity();
-        if (exportQty > stockBefore) {
-            throw new BusinessRuleException(
-                    "Số lượng xuất (" + exportQty + ") vượt quá tồn kho hiện tại (" + stockBefore
-                            + ") của sản phẩm \"" + product.getProductName() + "\" (" + product.getProductCode() + ")."
-            );
+        var acquire = operationRequestService.acquire(
+                request.operationRequestId(), "STOCK_OUTBOUND", actorId, null, null, sanitizedReq);
+        if (acquire.alreadySucceeded()) {
+            return operationRequestService.deserializeResult(
+                    acquire.cachedResultJson(), StockMovementResponse.class);
         }
 
-        LocalDateTime now = LocalDateTime.now();
-        int stockAfter = stockBefore - exportQty;
-        product.setStockQuantity(stockAfter);
-        product.setUpdatedAt(now);
-        productRepository.save(product);
+        try {
+            return transactionTemplate.execute(status -> {
+                User actor = requireActiveWarehouseActor(actorId);
+                Product product = productRepository.findByIdForUpdate(request.productId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sản phẩm."));
+                // INACTIVE products with existing stock CAN be exported outside sales (UC-KHO04)
+                if (product.getStockQuantity() < request.quantity()) {
+                    throw new ConflictException("INSUFFICIENT_STOCK",
+                            "Số lượng tồn kho hiện tại không đủ để xuất (tồn " + product.getStockQuantity()
+                                    + ", yêu cầu xuất " + request.quantity() + ").",
+                            Map.of(
+                                    "productId", product.getId(),
+                                    "productCode", product.getCode(),
+                                    "availableStock", product.getStockQuantity(),
+                                    "requestedQuantity", request.quantity()
+                            ));
+                }
 
-        StockTransaction stockTx = new StockTransaction();
-        stockTx.setProduct(product);
-        stockTx.setCreatedBy(staff);
-        stockTx.setPurchaseReceipt(null);
-        stockTx.setSalesOrder(null);
-        stockTx.setTransactionType(TX_TYPE_OUTBOUND);
-        stockTx.setQuantityBefore(stockBefore);
-        stockTx.setQuantityChange(-exportQty);
-        stockTx.setQuantityAfter(stockAfter);
-        stockTx.setReason(reason);
-        stockTx.setTransactionDate(now);
-        StockTransaction savedTx = stockTransactionRepository.save(stockTx);
+                int stockBefore = product.getStockQuantity();
+                int stockAfter = stockBefore - request.quantity();
+                long nextStockVersion = product.getStockVersion() + 1L;
+                Instant now = VietnamTime.nowUtc();
 
-        return toStockTransactionResponse(savedTx);
-    }
+                product.setStockQuantity(stockAfter);
+                product.setStockVersion(nextStockVersion);
+                product.setUpdatedAt(now);
+                productRepository.save(product);
 
-    @Override
-    public StockTransactionResponse adjustStock(StockAdjustmentRequest request, Long staffUserId) {
-        if (request == null || request.productId() == null) {
-            throw new BusinessRuleException("Vui lòng chọn sản phẩm cần kiểm kê / điều chỉnh.");
+                StockMovement movement = new StockMovement();
+                movement.setProduct(product);
+                movement.setOperationRequest(
+                        operationRequestRepository.getReferenceById(acquire.operationRequestId()));
+                movement.setMovementType("EXPORT");
+                movement.setStockBefore(stockBefore);
+                movement.setQuantityChange(-request.quantity());
+                movement.setStockAfter(stockAfter);
+                movement.setStockVersionAfter(nextStockVersion);
+                movement.setReason(reason);
+                movement.setPerformedBy(actor);
+                movement.setCreatedAt(now);
+                StockMovement savedMovement = stockMovementRepository.saveAndFlush(movement);
+
+                StockMovementResponse response = toMovementResponse(savedMovement);
+                operationRequestService.markSucceededInCurrentTransaction(
+                        acquire.operationRequestId(), null, null, response);
+                auditLogService.record(
+                        acquire.operationRequestId(),
+                        actorId,
+                        "STOCK_OUTBOUND",
+                        "PRODUCT",
+                        product.getCode(),
+                        OperationRequestService.STATUS_SUCCEEDED,
+                        Map.of(
+                                "productId", product.getId(),
+                                "quantityExported", request.quantity(),
+                                "stockBefore", stockBefore,
+                                "stockAfter", stockAfter,
+                                "reason", reason
+                        )
+                );
+                return response;
+            });
+        } catch (RuntimeException exception) {
+            operationRequestService.markFailedNoCommit(
+                    acquire.operationRequestId(), actorId, extractErrorCode(exception), exception.getMessage(), null);
+            throw exception;
         }
-        if (request.actualQuantity() == null || request.actualQuantity() < 0) {
-            throw new BusinessRuleException("Số lượng thực tế sau kiểm kê phải là số nguyên không âm.");
-        }
-        String reason = blankToNull(request.reason());
-        if (reason == null) {
-            throw new BusinessRuleException("Chỉ được điều chỉnh tồn kho khi có lý do rõ ràng.");
-        }
-        User staff = requireStaffUser(staffUserId);
-
-        Product product = productRepository.findById(request.productId())
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sản phẩm cần điều chỉnh."));
-
-        int stockBefore = product.getStockQuantity() == null ? 0 : product.getStockQuantity();
-        int actualQty = request.actualQuantity();
-        int diff = actualQty - stockBefore;
-
-        if (diff == 0) {
-            throw new BusinessRuleException(
-                    "Chênh lệch kiểm kê bằng 0 (Số lượng thực tế = Số lượng hệ thống = "
-                            + stockBefore + "), không cần điều chỉnh tồn kho."
-            );
-        }
-
-        LocalDateTime now = LocalDateTime.now();
-        product.setStockQuantity(actualQty);
-        product.setUpdatedAt(now);
-        productRepository.save(product);
-
-        StockTransaction stockTx = new StockTransaction();
-        stockTx.setProduct(product);
-        stockTx.setCreatedBy(staff);
-        stockTx.setPurchaseReceipt(null);
-        stockTx.setSalesOrder(null);
-        stockTx.setTransactionType(TX_TYPE_ADJUSTMENT);
-        stockTx.setQuantityBefore(stockBefore);
-        stockTx.setQuantityChange(diff);
-        stockTx.setQuantityAfter(actualQty);
-        stockTx.setReason(reason);
-        stockTx.setTransactionDate(now);
-        StockTransaction savedTx = stockTransactionRepository.save(stockTx);
-
-        return toStockTransactionResponse(savedTx);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<StockTransactionResponse> listStockTransactions(
+    public StockCheckpointResponse getAuditCheckpoint(Long productId) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sản phẩm."));
+        return new StockCheckpointResponse(
+                product.getId(),
+                product.getCode(),
+                product.getName(),
+                product.getUnit(),
+                product.getStatus(),
+                product.getStockQuantity(),
+                product.getStockVersion(),
+                VietnamTime.nowUtc()
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public StockAuditCheckResponse checkAudit(StockAuditCheckRequest request) {
+        Product product = productRepository.findById(request.productId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sản phẩm."));
+        boolean checkpointValid = Objects.equals(product.getStockVersion(), request.expectedStockVersion())
+                && Objects.equals(product.getStockQuantity(), request.expectedStockQuantity());
+        int difference = request.actualQuantity() - product.getStockQuantity();
+        if (!checkpointValid) {
+            return new StockAuditCheckResponse(
+                    product.getId(),
+                    product.getCode(),
+                    product.getName(),
+                    product.getUnit(),
+                    request.expectedStockVersion(),
+                    product.getStockVersion(),
+                    request.expectedStockQuantity(),
+                    product.getStockQuantity(),
+                    request.actualQuantity(),
+                    null,
+                    false,
+                    false,
+                    "Mốc biến động tồn kho đã thay đổi kể từ lúc bắt đầu kiểm kê. Vui lòng lấy mốc mới và kiểm đếm lại."
+            );
+        }
+        String message = difference == 0
+                ? "Số lượng thực tế khớp với tồn kho tại mốc kiểm kê. Không cần ghi biến động điều chỉnh."
+                : "Phát hiện chênh lệch " + (difference > 0 ? "+" : "") + difference
+                        + ". Vui lòng kiểm đếm lại, đối chiếu chứng từ và nhập lý do để xác nhận điều chỉnh.";
+        return new StockAuditCheckResponse(
+                product.getId(),
+                product.getCode(),
+                product.getName(),
+                product.getUnit(),
+                request.expectedStockVersion(),
+                product.getStockVersion(),
+                request.expectedStockQuantity(),
+                product.getStockQuantity(),
+                request.actualQuantity(),
+                difference,
+                true,
+                difference != 0,
+                message
+        );
+    }
+
+    @Override
+    public StockAdjustmentResponse confirmAdjustment(StockAdjustmentRequest request, Long actorId) {
+        String cleanReason = ValidationRules.blankToNull(request.reason());
+        Map<String, Object> sanitizedReq = new LinkedHashMap<>();
+        sanitizedReq.put("productId", request.productId());
+        sanitizedReq.put("expectedStockVersion", request.expectedStockVersion());
+        sanitizedReq.put("expectedStockQuantity", request.expectedStockQuantity());
+        sanitizedReq.put("actualQuantity", request.actualQuantity());
+        if (cleanReason != null) {
+            sanitizedReq.put("reason", cleanReason);
+        }
+
+        var acquire = operationRequestService.acquire(
+                request.operationRequestId(), "STOCK_ADJUSTMENT", actorId, null, null, sanitizedReq);
+        if (acquire.alreadySucceeded()) {
+            return operationRequestService.deserializeResult(
+                    acquire.cachedResultJson(), StockAdjustmentResponse.class);
+        }
+
+        try {
+            return transactionTemplate.execute(status -> {
+                User actor = requireActiveWarehouseActor(actorId);
+                Product product = productRepository.findByIdForUpdate(request.productId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sản phẩm."));
+
+                // ABA checkpoint guard (KK-03 & KK-04)
+                if (!Objects.equals(product.getStockVersion(), request.expectedStockVersion())
+                        || !Objects.equals(product.getStockQuantity(), request.expectedStockQuantity())) {
+                    throw new ConflictException("STOCK_CHECKPOINT_CHANGED",
+                            "Mốc biến động tồn kho đã thay đổi sau khi bắt đầu kiểm kê. Vui lòng lấy mốc mới và kiểm đếm lại.",
+                            Map.of(
+                                    "productId", product.getId(),
+                                    "productCode", product.getCode(),
+                                    "expectedStockVersion", request.expectedStockVersion(),
+                                    "currentStockVersion", product.getStockVersion(),
+                                    "expectedStockQuantity", request.expectedStockQuantity(),
+                                    "currentStockQuantity", product.getStockQuantity()
+                            ));
+                }
+
+                int stockBefore = product.getStockQuantity();
+                int actual = request.actualQuantity();
+                int difference = actual - stockBefore;
+
+                // KK-02: No stock change and no version increment when actual == stock
+                if (difference == 0) {
+                    StockAdjustmentResponse matchedResponse = new StockAdjustmentResponse(
+                            acquire.operationRequestId(),
+                            product.getId(),
+                            product.getCode(),
+                            product.getName(),
+                            stockBefore,
+                            actual,
+                            0,
+                            stockBefore,
+                            product.getStockVersion(),
+                            false,
+                            "Số lượng thực tế khớp với tồn kho tại mốc (" + stockBefore + "). Không phát sinh biến động.",
+                            null
+                    );
+                    operationRequestService.markSucceededInCurrentTransaction(
+                            acquire.operationRequestId(), null, null, matchedResponse);
+                    auditLogService.record(
+                            acquire.operationRequestId(),
+                            actorId,
+                            "STOCK_ADJUSTMENT",
+                            "PRODUCT",
+                            product.getCode(),
+                            OperationRequestService.STATUS_SUCCEEDED,
+                            Map.of("adjusted", false, "stockVersion", product.getStockVersion())
+                    );
+                    return matchedResponse;
+                }
+
+                String validReason = ValidationRules.validateReason(cleanReason);
+                long nextStockVersion = product.getStockVersion() + 1L;
+                Instant now = VietnamTime.nowUtc();
+
+                product.setStockQuantity(actual);
+                product.setStockVersion(nextStockVersion);
+                product.setUpdatedAt(now);
+                productRepository.save(product);
+
+                StockMovement movement = new StockMovement();
+                movement.setProduct(product);
+                movement.setOperationRequest(
+                        operationRequestRepository.getReferenceById(acquire.operationRequestId()));
+                movement.setMovementType("ADJUSTMENT");
+                movement.setStockBefore(stockBefore);
+                movement.setQuantityChange(difference);
+                movement.setStockAfter(actual);
+                movement.setStockVersionAfter(nextStockVersion);
+                movement.setReason(validReason);
+                movement.setPerformedBy(actor);
+                movement.setCreatedAt(now);
+                StockMovement savedMovement = stockMovementRepository.saveAndFlush(movement);
+
+                StockMovementResponse movementResp = toMovementResponse(savedMovement);
+                StockAdjustmentResponse response = new StockAdjustmentResponse(
+                        acquire.operationRequestId(),
+                        product.getId(),
+                        product.getCode(),
+                        product.getName(),
+                        stockBefore,
+                        actual,
+                        difference,
+                        actual,
+                        nextStockVersion,
+                        true,
+                        "Đã xác nhận điều chỉnh tồn kho theo kết quả kiểm kê.",
+                        movementResp
+                );
+                operationRequestService.markSucceededInCurrentTransaction(
+                        acquire.operationRequestId(), null, null, response);
+                auditLogService.record(
+                        acquire.operationRequestId(),
+                        actorId,
+                        "STOCK_ADJUSTMENT",
+                        "PRODUCT",
+                        product.getCode(),
+                        OperationRequestService.STATUS_SUCCEEDED,
+                        Map.of(
+                                "adjusted", true,
+                                "stockBefore", stockBefore,
+                                "actualQuantity", actual,
+                                "difference", difference,
+                                "stockVersionAfter", nextStockVersion,
+                                "reason", validReason
+                        )
+                );
+                return response;
+            });
+        } catch (RuntimeException exception) {
+            operationRequestService.markFailedNoCommit(
+                    acquire.operationRequestId(), actorId, extractErrorCode(exception), exception.getMessage(), null);
+            throw exception;
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<StockMovementResponse> listMovements(
             String query,
             Long productId,
-            String transactionType,
+            String movementType,
             LocalDate fromDate,
             LocalDate toDate,
             Pageable pageable
     ) {
-        validateDateRange(fromDate, toDate);
-        LocalDateTime start = fromDate != null ? fromDate.atStartOfDay() : null;
-        LocalDateTime end = toDate != null ? toDate.atTime(LocalTime.MAX) : null;
-        String normalizedType = normalizeOptionalTransactionType(transactionType);
+        VietnamTime.validateDateRange(fromDate, toDate);
+        String normalizedType = normalizeOptionalMovementType(movementType);
+        Instant from = VietnamTime.startOfDayUtc(fromDate);
+        Instant toExclusive = VietnamTime.endExclusiveOfDayUtc(toDate);
 
         return PageResponse.from(
-                stockTransactionRepository.search(blankToNull(query), productId, normalizedType, start, end, pageable)
-                        .map(this::toStockTransactionResponse)
+                stockMovementRepository.search(
+                        ValidationRules.blankToNull(query),
+                        productId,
+                        normalizedType,
+                        from,
+                        toExclusive,
+                        pageable
+                ).map(this::toMovementResponse)
         );
     }
 
-    private User requireStaffUser(Long staffUserId) {
-        if (staffUserId == null) {
-            throw new BusinessRuleException("Không xác định được nhân viên kho thực hiện thao tác.");
-        }
-        return userRepository.findById(staffUserId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản nhân viên kho."));
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<OperationLookupResponse> listOperations(Pageable pageable) {
+        return PageResponse.from(
+                operationRequestRepository.findByOperationTypeInOrderByCreatedAtDesc(WAREHOUSE_OP_TYPES, pageable)
+                        .map(this::toOperationLookupResponse)
+        );
     }
 
-    private void validateDateRange(LocalDate fromDate, LocalDate toDate) {
-        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
-            throw new BusinessRuleException("Ngày bắt đầu không được lớn hơn ngày kết thúc.");
-        }
+    @Override
+    @Transactional(readOnly = true)
+    public OperationLookupResponse lookupOperation(String operationRequestId) {
+        OperationRequest op = operationRequestRepository.findDetailById(ValidationRules.blankToNull(operationRequestId))
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy mã yêu cầu thao tác. Nếu chưa xác định được giao dịch, vui lòng giữ hàng và báo Quản lý."));
+        return toOperationLookupResponse(op);
     }
 
-    private String normalizeOptionalEntityStatus(String status) {
-        String cleaned = blankToNull(status);
-        if (cleaned == null) return null;
-        String upper = cleaned.toUpperCase(Locale.ROOT);
-        if (!ALLOWED_ENTITY_STATUSES.contains(upper)) {
-            throw new BusinessRuleException("Trạng thái chỉ được là ACTIVE hoặc INACTIVE.");
+    private User requireActiveWarehouseActor(Long actorId) {
+        User user = userRepository.findById(actorId)
+                .orElseThrow(() -> new AccountAccessDeniedException("Tài khoản thực hiện không tồn tại."));
+        if (!STATUS_ACTIVE.equals(user.getStatus()) || !"WAREHOUSE".equals(user.getRole())) {
+            throw new AccountAccessDeniedException("Tài khoản không còn quyền Nhân viên kho hoạt động.");
         }
-        return upper;
+        return user;
     }
 
-    private String normalizeOptionalReceiptStatus(String status) {
-        String cleaned = blankToNull(status);
-        if (cleaned == null) return null;
-        String upper = cleaned.toUpperCase(Locale.ROOT);
-        if (!ALLOWED_RECEIPT_STATUSES.contains(upper)) {
-            throw new BusinessRuleException("Trạng thái phiếu nhập chỉ được là PENDING hoặc CONFIRMED.");
-        }
-        return upper;
-    }
+    private Map<Long, MergedReceiptLine> mergeAndValidateReceiptItems(List<PurchaseReceiptItemRequest> items) {
+        Map<Long, MergedReceiptLine> merged = new TreeMap<>();
+        for (PurchaseReceiptItemRequest input : items) {
+            Long productId = input.productId();
+            int qty = input.quantity();
+            BigDecimal cost = ValidationRules.validateVndAmount(input.unitCost(), "Đơn giá nhập");
 
-    private String normalizeOptionalTransactionType(String type) {
-        String cleaned = blankToNull(type);
-        if (cleaned == null) return null;
-        String upper = cleaned.toUpperCase(Locale.ROOT);
-        if (!ALLOWED_TX_TYPES.contains(upper)) {
-            throw new BusinessRuleException("Loại giao dịch kho không hợp lệ (chấp nhận: INBOUND, OUTBOUND, ADJUSTMENT, SALE).");
-        }
-        return upper;
-    }
-
-    private String generateUniqueReceiptCode(LocalDateTime now) {
-        String timestamp = now.format(CODE_TIME_FMT);
-        for (int attempt = 0; attempt < 10; attempt++) {
-            int suffix = ThreadLocalRandom.current().nextInt(1000, 10000);
-            String candidate = "PN-" + timestamp + "-" + suffix;
-            if (!purchaseReceiptRepository.existsByReceiptCodeIgnoreCase(candidate)) {
-                return candidate;
+            MergedReceiptLine existing = merged.get(productId);
+            if (existing == null) {
+                merged.put(productId, new MergedReceiptLine(productId, qty, cost));
+            } else {
+                if (existing.unitCost.compareTo(cost) != 0) {
+                    throw new BusinessRuleException(
+                            "Cùng sản phẩm nhưng khác đơn giá nhập phải tách thành phiếu nhập riêng.");
+                }
+                long sum = (long) existing.quantity + qty;
+                if (sum > Integer.MAX_VALUE) {
+                    throw new BusinessRuleException("Số lượng nhập sản phẩm vượt quá giới hạn.");
+                }
+                merged.put(productId, new MergedReceiptLine(productId, (int) sum, cost));
             }
         }
-        return "PN-" + System.currentTimeMillis();
+        return merged;
     }
 
-    private PurchaseReceiptSummaryResponse toReceiptSummaryResponse(PurchaseReceipt receipt) {
-        Supplier supplier = receipt.getSupplier();
-        User creator = receipt.getCreatedBy();
+    private List<Map<String, Object>> toSanitizedItems(Map<Long, MergedReceiptLine> merged) {
+        return merged.values().stream()
+                .map(line -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("productId", line.productId);
+                    m.put("quantity", line.quantity);
+                    m.put("unitCost", line.unitCost);
+                    return m;
+                })
+                .toList();
+    }
+
+    private PurchaseReceiptSummaryResponse toReceiptSummary(PurchaseReceipt r) {
         return new PurchaseReceiptSummaryResponse(
-                receipt.getId(),
-                receipt.getReceiptCode(),
-                receipt.getReceiptDate(),
-                supplier != null ? supplier.getId() : null,
-                supplier != null ? supplier.getSupplierCode() : null,
-                supplier != null ? supplier.getSupplierName() : null,
-                creator != null ? creator.getFullName() : null,
-                receipt.getTotalCost(),
-                receipt.getStatus(),
-                receipt.getNote(),
-                receipt.getCreatedAt()
+                r.getId(),
+                r.getReceiptCode(),
+                r.getSupplier().getId(),
+                r.getSupplier().getCode(),
+                r.getSupplier().getName(),
+                r.getStatus(),
+                r.getTotalAmount(),
+                r.getCreatedBy().getId(),
+                r.getCreatedBy().getFullName(),
+                r.getConfirmedBy() != null ? r.getConfirmedBy().getId() : null,
+                r.getConfirmedBy() != null ? r.getConfirmedBy().getFullName() : null,
+                r.getRowVersion(),
+                r.getCreatedAt(),
+                r.getConfirmedAt()
         );
     }
 
-    private PurchaseReceiptDetailResponse buildReceiptDetailResponse(
-            PurchaseReceipt receipt,
-            List<PurchaseReceiptDetail> details
-    ) {
-        Supplier supplier = receipt.getSupplier();
-        User creator = receipt.getCreatedBy();
-        List<PurchaseReceiptLineResponse> items = details.stream()
-                .map(d -> new PurchaseReceiptLineResponse(
-                        d.getId(),
-                        d.getProduct().getId(),
-                        d.getProduct().getProductCode(),
-                        d.getProduct().getProductName(),
-                        d.getProduct().getImageUrl(),
-                        d.getProduct().getStockQuantity(),
-                        d.getQuantity(),
-                        d.getPurchasePrice(),
-                        d.getLineTotal()
+    private PurchaseReceiptDetailResponse toReceiptDetail(PurchaseReceipt r) {
+        List<PurchaseReceiptLineResponse> lines = purchaseReceiptItemRepository
+                .findByReceipt_IdOrderByProduct_IdAsc(r.getId()).stream()
+                .map(i -> new PurchaseReceiptLineResponse(
+                        i.getId(),
+                        i.getProduct().getId(),
+                        i.getProductCode(),
+                        i.getProductName(),
+                        i.getUnit(),
+                        i.getQuantity(),
+                        i.getUnitCost(),
+                        i.getUnitCost().multiply(BigDecimal.valueOf(i.getQuantity()))
                 ))
                 .toList();
-
         return new PurchaseReceiptDetailResponse(
-                receipt.getId(),
-                receipt.getReceiptCode(),
-                receipt.getReceiptDate(),
-                supplier != null ? supplier.getId() : null,
-                supplier != null ? supplier.getSupplierCode() : null,
-                supplier != null ? supplier.getSupplierName() : null,
-                supplier != null ? supplier.getPhone() : null,
-                creator != null ? creator.getFullName() : null,
-                receipt.getTotalCost(),
-                receipt.getStatus(),
-                receipt.getNote(),
-                receipt.getCreatedAt(),
-                items
+                r.getId(),
+                r.getReceiptCode(),
+                r.getSupplier().getId(),
+                r.getSupplier().getCode(),
+                r.getSupplier().getName(),
+                r.getStatus(),
+                r.getTotalAmount(),
+                r.getCreatedBy().getId(),
+                r.getCreatedBy().getFullName(),
+                r.getConfirmedBy() != null ? r.getConfirmedBy().getId() : null,
+                r.getConfirmedBy() != null ? r.getConfirmedBy().getFullName() : null,
+                r.getRowVersion(),
+                r.getCreatedAt(),
+                r.getUpdatedAt(),
+                r.getConfirmedAt(),
+                lines
         );
     }
 
-    private StockTransactionResponse toStockTransactionResponse(StockTransaction tx) {
-        Product product = tx.getProduct();
-        User creator = tx.getCreatedBy();
-        PurchaseReceipt receipt = tx.getPurchaseReceipt();
-        var order = tx.getSalesOrder();
-        return new StockTransactionResponse(
-                tx.getId(),
-                product != null ? product.getId() : null,
-                product != null ? product.getProductCode() : null,
-                product != null ? product.getProductName() : null,
-                product != null ? product.getImageUrl() : null,
-                tx.getTransactionType(),
-                tx.getQuantityBefore(),
-                tx.getQuantityChange(),
-                tx.getQuantityAfter(),
-                tx.getReason(),
-                receipt != null ? receipt.getId() : null,
-                receipt != null ? receipt.getReceiptCode() : null,
-                order != null ? order.getId() : null,
-                order != null ? order.getOrderCode() : null,
-                creator != null ? creator.getFullName() : null,
-                tx.getTransactionDate()
+    private StockMovementResponse toMovementResponse(StockMovement m) {
+        PurchaseReceiptItem pri = m.getReceiptItem();
+        OrderItem oi = m.getOrderItem();
+        boolean formulaAnomaly = m.getStockBefore() == null
+                || m.getQuantityChange() == null
+                || m.getStockAfter() == null
+                || m.getStockAfter() != (m.getStockBefore() + m.getQuantityChange());
+        return new StockMovementResponse(
+                m.getId(),
+                m.getProduct().getId(),
+                m.getProduct().getCode(),
+                m.getProduct().getName(),
+                m.getProduct().getUnit(),
+                m.getProduct().getStatus(),
+                m.getMovementType(),
+                m.getQuantityChange(),
+                m.getStockBefore(),
+                m.getStockAfter(),
+                m.getStockVersionAfter(),
+                pri != null ? pri.getReceipt().getId() : null,
+                pri != null ? pri.getReceipt().getReceiptCode() : null,
+                oi != null ? oi.getOrder().getId() : null,
+                oi != null ? oi.getOrder().getOrderCode() : null,
+                m.getOperationRequest().getId(),
+                m.getReason(),
+                m.getPerformedBy().getId(),
+                m.getPerformedBy().getFullName(),
+                m.getCreatedAt(),
+                formulaAnomaly
+        );
+    }
+
+    private OperationLookupResponse toOperationLookupResponse(OperationRequest op) {
+        List<StockMovementResponse> movements = stockMovementRepository
+                .findByOperationRequest_IdOrderByIdAsc(op.getId()).stream()
+                .map(this::toMovementResponse)
+                .toList();
+        PurchaseReceiptSummaryResponse receiptSummary = op.getReceipt() != null
+                ? purchaseReceiptRepository.findDetailById(op.getReceipt().getId())
+                        .map(this::toReceiptSummary)
+                        .orElse(null)
+                : null;
+        String guidance = switch (op.getStatus()) {
+            case OperationRequestService.STATUS_SUCCEEDED ->
+                    "Yêu cầu ĐÃ GHI NHẬN thành công. Sử dụng kết quả cũ bên dưới, tuyệt đối không gửi lặp lại.";
+            case OperationRequestService.STATUS_FAILED_NO_COMMIT ->
+                    "Yêu cầu CHẮC CHẮN CHƯA GHI NHẬN và không còn đang xử lý. Kiểm tra lại hàng hóa, tồn/mốc rồi mới thử lại nếu cần.";
+            default ->
+                    "Yêu cầu đang xử lý hoặc CHƯA XÁC ĐỊNH kết quả. Giữ hàng liên quan, báo Quản lý, không gửi lặp hay tạo mã mới.";
+        };
+        return new OperationLookupResponse(
+                op.getId(),
+                op.getOperationType(),
+                op.getStatus(),
+                op.getErrorCode(),
+                op.getActor().getFullName(),
+                op.getCreatedAt(),
+                op.getUpdatedAt(),
+                op.getCompletedAt(),
+                op.getResultPayload(),
+                guidance,
+                receiptSummary,
+                movements
         );
     }
 
     private ProductResponse toProductResponse(Product product) {
+        StockAlertLevel alert = StockAlertLevel.fromQuantity(product.getStockQuantity());
+        Category category = product.getCategory();
         return new ProductResponse(
                 product.getId(),
-                product.getCategory() != null ? product.getCategory().getId() : null,
-                product.getCategory() != null ? product.getCategory().getCategoryName() : null,
-                product.getProductCode(),
-                product.getProductName(),
+                category.getId(),
+                category.getName(),
+                category.getStatus(),
+                product.getCode(),
+                product.getName(),
+                product.getUnit(),
                 product.getSalePrice(),
                 product.getStockQuantity(),
+                product.getStockVersion(),
+                alert.name(),
+                alert.getLabel(),
+                product.getImagePath(),
                 product.getStatus(),
-                product.getDescription(),
-                product.getImageUrl(),
+                product.getRowVersion(),
                 product.getCreatedAt(),
                 product.getUpdatedAt()
         );
@@ -636,16 +1112,77 @@ public class WarehouseServiceImpl implements WarehouseService {
     private SupplierResponse toSupplierResponse(Supplier supplier) {
         return new SupplierResponse(
                 supplier.getId(),
-                supplier.getSupplierCode(),
-                supplier.getSupplierName(),
+                supplier.getCode(),
+                supplier.getName(),
                 supplier.getPhone(),
                 supplier.getEmail(),
-                supplier.getAddress(),
-                supplier.getStatus()
+                supplier.getStatus(),
+                supplier.getRowVersion(),
+                supplier.getCreatedAt(),
+                supplier.getUpdatedAt()
         );
     }
 
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
+    private String normalizeOptionalReceiptStatus(String raw) {
+        String cleaned = ValidationRules.blankToNull(raw);
+        if (cleaned == null) {
+            return null;
+        }
+        String upper = cleaned.toUpperCase(Locale.ROOT);
+        if (!RECEIPT_STATUSES.contains(upper)) {
+            throw new BusinessRuleException("Trạng thái phiếu nhập chỉ chấp nhận PENDING hoặc CONFIRMED.");
+        }
+        return upper;
+    }
+
+    private String normalizeOptionalMovementType(String raw) {
+        String cleaned = ValidationRules.blankToNull(raw);
+        if (cleaned == null) {
+            return null;
+        }
+        String upper = cleaned.toUpperCase(Locale.ROOT);
+        if (!MOVEMENT_TYPES.contains(upper)) {
+            throw new BusinessRuleException("Loại biến động kho chỉ chấp nhận IMPORT, EXPORT, SALE hoặc ADJUSTMENT.");
+        }
+        return upper;
+    }
+
+    private String generateUniqueReceiptCode() {
+        String datePart = VietnamTime.todayVn().format(CODE_DATE_FMT);
+        for (int attempt = 0; attempt < 10; attempt++) {
+            String candidate = "PNK-" + datePart + "-" + randomSuffix();
+            if (!purchaseReceiptRepository.existsByReceiptCodeIgnoreCase(candidate)) {
+                return candidate;
+            }
+        }
+        return "PNK-" + datePart + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+    }
+
+    private static String randomSuffix() {
+        final String chars = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+        StringBuilder sb = new StringBuilder(6);
+        for (int i = 0; i < 6; i++) {
+            sb.append(chars.charAt(CODE_RANDOM.nextInt(chars.length())));
+        }
+        return sb.toString();
+    }
+
+    private static String extractErrorCode(RuntimeException ex) {
+        if (ex instanceof ConflictException ce) {
+            return ce.getErrorCode();
+        }
+        if (ex instanceof BusinessRuleException) {
+            return "BUSINESS_RULE_VIOLATION";
+        }
+        if (ex instanceof ResourceNotFoundException) {
+            return "NOT_FOUND";
+        }
+        if (ex instanceof AccountAccessDeniedException) {
+            return "ACCOUNT_ACCESS_DENIED";
+        }
+        return "INTERNAL_ERROR";
+    }
+
+    private record MergedReceiptLine(Long productId, int quantity, BigDecimal unitCost) {
     }
 }

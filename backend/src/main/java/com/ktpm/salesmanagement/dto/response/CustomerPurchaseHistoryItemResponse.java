@@ -1,20 +1,19 @@
 package com.ktpm.salesmanagement.dto.response;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 
 public record CustomerPurchaseHistoryItemResponse(
         Long orderId,
         String orderCode,
-        LocalDateTime orderDate,
         Long invoiceId,
         String invoiceCode,
-        BigDecimal totalAmount,
+        Instant createdAt,
         String paymentMethod,
-        String status,
-        String createdBy,
-        String note,
+        BigDecimal totalAmount,
+        String invoiceStatus,
+        String sellerName,
         List<InvoiceLineResponse> items
 ) {
 }

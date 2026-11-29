@@ -1,91 +1,149 @@
 package com.ktpm.salesmanagement.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.ktpm.salesmanagement.common.AuditLogService;
+import com.ktpm.salesmanagement.common.OperationRequestService;
 import com.ktpm.salesmanagement.dto.request.AccountCreateRequest;
-import com.ktpm.salesmanagement.dto.request.AccountUpdateRequest;
+import com.ktpm.salesmanagement.dto.request.AccountResetPasswordRequest;
+import com.ktpm.salesmanagement.dto.request.AccountRoleUpdateRequest;
+import com.ktpm.salesmanagement.dto.request.AccountStatusUpdateRequest;
 import com.ktpm.salesmanagement.entity.User;
 import com.ktpm.salesmanagement.exception.BusinessRuleException;
+import com.ktpm.salesmanagement.exception.ConflictException;
+import com.ktpm.salesmanagement.repository.AuditLogRepository;
+import com.ktpm.salesmanagement.repository.OperationRequestRepository;
+import com.ktpm.salesmanagement.repository.OrderRepository;
+import com.ktpm.salesmanagement.repository.PaymentEventRepository;
 import com.ktpm.salesmanagement.repository.PurchaseReceiptRepository;
-import com.ktpm.salesmanagement.repository.SalesOrderRepository;
-import com.ktpm.salesmanagement.repository.StockTransactionRepository;
+import com.ktpm.salesmanagement.repository.SaleRequestRepository;
+import com.ktpm.salesmanagement.repository.StockMovementRepository;
 import com.ktpm.salesmanagement.repository.UserRepository;
+import com.ktpm.salesmanagement.repository.UserSessionRepository;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 
 @ExtendWith(MockitoExtension.class)
 class AdminAccountServiceImplTest {
     @Mock UserRepository userRepository;
-    @Mock SalesOrderRepository salesOrderRepository;
+    @Mock UserSessionRepository userSessionRepository;
+    @Mock OrderRepository orderRepository;
+    @Mock SaleRequestRepository saleRequestRepository;
+    @Mock PaymentEventRepository paymentEventRepository;
     @Mock PurchaseReceiptRepository purchaseReceiptRepository;
-    @Mock StockTransactionRepository stockTransactionRepository;
+    @Mock StockMovementRepository stockMovementRepository;
+    @Mock OperationRequestRepository operationRequestRepository;
+    @Mock AuditLogRepository auditLogRepository;
+    @Mock OperationRequestService operationRequestService;
+    @Mock AuditLogService auditLogService;
 
     private AdminAccountServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new AdminAccountServiceImpl(userRepository, salesOrderRepository,
-                purchaseReceiptRepository, stockTransactionRepository, new BCryptPasswordEncoder(4));
+        PlatformTransactionManager noopTx = new AbstractPlatformTransactionManager() {
+            @Override protected Object doGetTransaction() { return new Object(); }
+            @Override protected void doBegin(Object transaction, TransactionDefinition definition) {}
+            @Override protected void doCommit(DefaultTransactionStatus status) {}
+            @Override protected void doRollback(DefaultTransactionStatus status) {}
+        };
+        service = new AdminAccountServiceImpl(
+                userRepository, userSessionRepository, orderRepository, saleRequestRepository,
+                paymentEventRepository, purchaseReceiptRepository, stockMovementRepository,
+                operationRequestRepository, auditLogRepository, new BCryptPasswordEncoder(4),
+                operationRequestService, auditLogService, noopTx);
+        lenient().when(operationRequestService.acquire(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new OperationRequestService.AcquireResult(UUID.randomUUID().toString(), false, null));
     }
 
     @Test
-    void createHashesPasswordAndUsesExistingRoleSet() {
+    void createGeneratesTemporaryPasswordForcesChangeAndHashesPassword() {
         when(userRepository.existsByUsernameIgnoreCase("staff02")).thenReturn(false);
-        when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
-            User user = invocation.getArgument(0);
-            user.setId(10L);
-            return user;
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(10L);
+            return u;
         });
 
-        var result = service.create(new AccountCreateRequest(" staff02 ", "Strong123",
-                "Nhân viên mới", "staff@example.com", "0901234567", "SALES_STAFF", "ACTIVE"));
+        var result = service.create(
+                new AccountCreateRequest(" staff02 ", "Nhân viên mới", "0901234567", "staff@example.com", "SALES", null),
+                1L);
 
-        assertEquals("staff02", result.username());
-        assertEquals("SALES_STAFF", result.role());
-        verify(userRepository).save(any(User.class));
+        assertEquals("staff02", result.account().username());
+        assertEquals("SALES", result.account().role());
+        assertTrue(result.account().mustChangePassword());
+        assertNotNull(result.temporaryPassword());
+        assertTrue(result.temporaryPassword().length() >= 8);
     }
 
     @Test
-    void createRejectsWeakPasswordBeforeSave() {
-        when(userRepository.existsByUsernameIgnoreCase("staff02")).thenReturn(false);
+    void updateRoleRevokesSessionsAndProtectsLastActiveManager() {
+        User onlyManager = user(1L, "admin01", "MANAGER", "ACTIVE");
+        when(userRepository.findActiveManagersForUpdate()).thenReturn(List.of(onlyManager));
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(onlyManager));
 
-        assertThrows(BusinessRuleException.class, () -> service.create(new AccountCreateRequest(
-                "staff02", "password", "Nhân viên", null, null, "SALES_STAFF", "ACTIVE")));
+        assertThrows(BusinessRuleException.class, () -> service.updateRole(
+                1L, new AccountRoleUpdateRequest("SALES", 0L, null), 99L));
 
-        verify(userRepository, never()).save(any(User.class));
+        User sales = user(2L, "sales01", "SALES", "ACTIVE");
+        when(userRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(sales));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var updated = service.updateRole(2L, new AccountRoleUpdateRequest("WAREHOUSE", 0L, null), 1L);
+        assertEquals("WAREHOUSE", updated.role());
+        assertEquals(1L, sales.getAuthVersion());
+        verify(userSessionRepository).revokeAllActiveByUserId(any(), any());
     }
 
     @Test
-    void updateRejectsLoweringCurrentAdminRole() {
-        User current = user(1L, "admin01", "ADMIN", "ACTIVE");
-        when(userRepository.findById(1L)).thenReturn(Optional.of(current));
-        when(userRepository.existsByUsernameIgnoreCaseAndIdNot("admin01", 1L)).thenReturn(false);
+    void resetPasswordBlocksSelfResetAndRevokesSessionsForTargetUser() {
+        assertThrows(BusinessRuleException.class, () -> service.resetPassword(
+                1L, new AccountResetPasswordRequest(0L, null), 1L));
 
-        assertThrows(BusinessRuleException.class, () -> service.update(1L,
-                new AccountUpdateRequest("admin01", "Admin", null, null, "SALES_STAFF", "ACTIVE", null), 1L));
+        User sales = user(2L, "sales01", "SALES", "ACTIVE");
+        when(userRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(sales));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        verify(userRepository, never()).save(any(User.class));
+        var res = service.resetPassword(2L, new AccountResetPasswordRequest(0L, null), 1L);
+        assertNotNull(res.temporaryPassword());
+        assertTrue(res.account().mustChangePassword());
+        assertEquals(1L, sales.getAuthVersion());
+        verify(userSessionRepository).revokeAllActiveByUserId(any(), any());
     }
 
     @Test
-    void deleteRejectsAccountWithSalesTransaction() {
-        User user = user(2L, "sales01", "SALES_STAFF", "ACTIVE");
-        when(userRepository.findById(2L)).thenReturn(Optional.of(user));
-        when(salesOrderRepository.existsByCreatedBy_Id(2L)).thenReturn(true);
+    void lockProtectsSelfAndDeleteRejectsLinkedAccountWithConflict() {
+        User self = user(1L, "admin01", "MANAGER", "ACTIVE");
+        when(userRepository.findActiveManagersForUpdate()).thenReturn(List.of(self));
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(self));
+        assertThrows(BusinessRuleException.class, () -> service.updateStatus(
+                1L, new AccountStatusUpdateRequest("INACTIVE", 0L, null), 1L));
 
-        assertThrows(BusinessRuleException.class, () -> service.delete(2L, 1L));
+        User sales = user(2L, "sales01", "SALES", "ACTIVE");
+        when(userRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(sales));
+        when(orderRepository.existsBySeller_Id(2L)).thenReturn(true);
 
-        verify(userRepository, never()).delete(user);
+        assertThrows(ConflictException.class, () -> service.delete(2L, 0L, null, 1L));
+        verify(userRepository, never()).delete(sales);
     }
 
     private User user(Long id, String username, String role, String status) {
@@ -93,9 +151,11 @@ class AdminAccountServiceImplTest {
         user.setId(id);
         user.setUsername(username);
         user.setPasswordHash("hash");
-        user.setFullName("Admin");
+        user.setFullName("Demo " + username);
         user.setRole(role);
         user.setStatus(status);
+        user.setAuthVersion(0L);
+        user.setRowVersion(0L);
         return user;
     }
 }

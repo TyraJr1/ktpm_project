@@ -1,12 +1,16 @@
 package com.ktpm.salesmanagement.dto.response;
 
 public record InventoryItemResponse(
-        Long productId,
-        String productCode,
-        String productName,
-        String imageUrl,
+        Long id,
+        String code,
+        String name,
+        String unit,
         String categoryName,
+        String imagePath,
         Integer stockQuantity,
-        String status
+        Long stockVersion,
+        String status,
+        String alertLevel,
+        String alertLabel
 ) {
 }

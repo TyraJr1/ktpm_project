@@ -6,7 +6,8 @@ public record InvoiceLineResponse(
         Long productId,
         String productCode,
         String productName,
-        String imageUrl,
+        String unit,
+        String imagePath,
         Integer quantity,
         BigDecimal unitPrice,
         BigDecimal lineTotal

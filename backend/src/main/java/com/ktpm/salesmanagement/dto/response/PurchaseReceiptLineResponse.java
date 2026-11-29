@@ -7,10 +7,9 @@ public record PurchaseReceiptLineResponse(
         Long productId,
         String productCode,
         String productName,
-        String imageUrl,
-        Integer currentStock,
+        String unit,
         Integer quantity,
-        BigDecimal purchasePrice,
+        BigDecimal unitCost,
         BigDecimal lineTotal
 ) {
 }

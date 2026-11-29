@@ -14,26 +14,56 @@ public final class CustomUserPrincipal implements UserDetails {
     private final String fullName;
     private final SystemRole role;
     private final boolean active;
+    private final boolean mustChangePassword;
+    private final Long authVersion;
+    private final String sessionId;
 
-    private CustomUserPrincipal(Long userId, String username, String passwordHash,
-                                String fullName, SystemRole role, boolean active) {
+    private CustomUserPrincipal(
+            Long userId,
+            String username,
+            String passwordHash,
+            String fullName,
+            SystemRole role,
+            boolean active,
+            boolean mustChangePassword,
+            Long authVersion,
+            String sessionId
+    ) {
         this.userId = userId;
         this.username = username;
         this.passwordHash = passwordHash;
         this.fullName = fullName;
         this.role = role;
         this.active = active;
+        this.mustChangePassword = mustChangePassword;
+        this.authVersion = authVersion;
+        this.sessionId = sessionId;
     }
 
     public static CustomUserPrincipal from(User user) {
-        return new CustomUserPrincipal(user.getId(), user.getUsername(), user.getPasswordHash(),
-                user.getFullName(), SystemRole.fromDatabaseValue(user.getRole()),
-                "ACTIVE".equals(user.getStatus()));
+        return from(user, null);
+    }
+
+    public static CustomUserPrincipal from(User user, String sessionId) {
+        return new CustomUserPrincipal(
+                user.getId(),
+                user.getUsername(),
+                user.getPasswordHash(),
+                user.getFullName(),
+                SystemRole.fromDatabaseValue(user.getRole()),
+                "ACTIVE".equals(user.getStatus()),
+                user.isMustChangePassword(),
+                user.getAuthVersion() == null ? 0L : user.getAuthVersion(),
+                sessionId
+        );
     }
 
     public Long getUserId() { return userId; }
     public String getFullName() { return fullName; }
     public SystemRole getRole() { return role; }
+    public boolean isMustChangePassword() { return mustChangePassword; }
+    public Long getAuthVersion() { return authVersion; }
+    public String getSessionId() { return sessionId; }
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {

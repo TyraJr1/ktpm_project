@@ -1,7 +1,7 @@
 const roleLabels = {
-  ADMIN: 'Quản trị viên',
-  SALES_STAFF: 'Nhân viên bán hàng',
-  WAREHOUSE_STAFF: 'Nhân viên kho',
+  MANAGER: 'Quản lý',
+  SALES: 'Nhân viên bán hàng',
+  WAREHOUSE: 'Nhân viên kho',
 };
 
 export function displayRole(role) {
@@ -9,10 +9,10 @@ export function displayRole(role) {
 }
 
 export function displayName(auth) {
-  if (auth.role === 'ADMIN') return displayRole(auth.role);
-  return auth.fullName || displayRole(auth.role);
+  return auth?.fullName || displayRole(auth?.role);
 }
 
 export function initialsFor(auth) {
-  return displayRole(auth.role).split(' ').slice(-2).map((part) => part.charAt(0)).join('').toUpperCase();
+  const text = displayName(auth) || displayRole(auth?.role);
+  return text.split(' ').filter(Boolean).slice(-2).map((part) => part.charAt(0)).join('').toUpperCase() || 'VP';
 }

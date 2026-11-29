@@ -1,19 +1,16 @@
 package com.ktpm.salesmanagement.dto.response;
 
-import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 
 public record WarehouseDashboardResponse(
+        Instant retrievedAt,
         long totalProducts,
-        long totalActiveProducts,
-        long lowStockCount,
+        long totalStockQuantity,
         long outOfStockCount,
+        long lowStockCount,
+        long anomalyStockCount,
         long pendingReceiptCount,
-        long confirmedReceiptCountToday,
-        BigDecimal confirmedImportCostToday,
-        long todayTransactionCount,
-        long activeSupplierCount,
-        List<PurchaseReceiptSummaryResponse> recentReceipts,
-        List<StockTransactionResponse> recentTransactions
+        List<StockMovementResponse> recentMovements
 ) {
 }

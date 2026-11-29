@@ -1,166 +1,123 @@
-import {
-  ApiError,
-  getSalesInvoiceDetail,
-  listSalesInvoices,
-} from '../api/client.js';
+import { getSalesInvoiceDetail, listSalesInvoices } from '../api/client.js';
 import { renderSalesShell } from '../components/SalesShell.js';
-import { escapeHtml, formatCurrency, formatDateTime } from '../utils/format.js';
-import { renderProductMedia } from '../utils/productImage.js';
-
-function paymentLabel(method) {
-  const map = { CASH: 'Tiền mặt', TRANSFER: 'Chuyển khoản', CARD: 'Thẻ' };
-  return map[method] || method || 'Tiền mặt';
-}
+import {
+  bindPagination, escapeHtml, formatCurrency, formatDateTime,
+  paymentMethodLabel, renderPaginationHtml,
+} from '../utils/format.js';
 
 export async function renderOrderHistoryPage(root, auth) {
   renderSalesShell(root, auth, `
-    <section class="admin-page">
-      <header class="admin-page__heading">
-        <div>
-          <h2>Tra cứu hóa đơn & Lịch sử đơn bán hàng</h2>
-          <p>Tìm kiếm hóa đơn theo mã hoặc khoảng thời gian và xem chi tiết từng dòng sản phẩm (FR-BIL-02..04).</p>
+    <div class="admin-page__heading">
+      <div><h2>Lịch sử hóa đơn (chỉ đọc)</h2><p>Tra cứu hóa đơn hoàn tất toàn cửa hàng theo mã hóa đơn, mã đơn hoặc khoảng ngày giờ Việt Nam.</p></div>
+      <a class="button button--primary" href="/sales/orders" data-link>+ Lập giao dịch mới</a>
+    </div>
+    <form class="data-filter data-filter--dates" id="sh-filter" style="grid-template-columns:1fr 160px 160px auto auto">
+      <input id="sh-code" placeholder="Nhập mã hóa đơn (INV-...) hoặc mã đơn (ORD-...)…" />
+      <input id="sh-from" type="date" />
+      <input id="sh-to" type="date" />
+      <button type="submit" class="button button--ghost">Tra cứu</button>
+      <button type="button" class="button button--ghost" id="sh-reset">Tất cả</button>
+    </form>
+    <div class="form-alert" id="sh-err" role="alert" hidden></div>
+    <div class="invoice-detail" id="sh-detail" hidden></div>
+    <div class="data-panel"><div id="sh-wrap"></div></div>
+  `, { active: 'Lịch sử hóa đơn', eyebrow: 'Nhân Viên Bán Hàng' });
+
+  const errBox = root.querySelector('#sh-err');
+  const detailBox = root.querySelector('#sh-detail');
+  const wrap = root.querySelector('#sh-wrap');
+
+  async function openDetail(id) {
+    errBox.hidden = true;
+    try {
+      const d = await getSalesInvoiceDetail(id);
+      detailBox.hidden = false;
+      detailBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+          <h3 style="margin:0">Hóa đơn ${escapeHtml(d.invoiceCode)}</h3>
+          <button type="button" class="button button--ghost button--sm" id="sh-close">Đóng</button>
         </div>
-        <a class="button button--primary" href="/sales/orders" data-link>+ Lập đơn & Hóa đơn mới</a>
-      </header>
-
-      <div class="form-alert" id="sales-invoice-error" role="alert" hidden></div>
-
-      <form class="data-filter data-filter--dates" id="sales-invoice-filter">
-        <input name="code" placeholder="Mã hóa đơn (INV-...) hoặc mã đơn (ORD-...)">
-        <label>Từ ngày<input name="fromDate" type="date"></label>
-        <label>Đến ngày<input name="toDate" type="date"></label>
-        <button class="button button--ghost" type="submit">Tra cứu</button>
-        <button class="button button--ghost" type="button" id="sales-invoice-reset">Tất cả</button>
-      </form>
-
-      <div class="data-panel">
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
+        <div class="invoice-meta" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px">
+          <div><small>Mã đơn</small><br/><strong>${escapeHtml(d.orderCode)}</strong></div>
+          <div><small>Ngày lập (VN)</small><br/><strong>${formatDateTime(d.issuedAt)}</strong></div>
+          <div><small>Nhân viên</small><br/><strong>${escapeHtml(d.sellerName)}</strong></div>
+          <div><small>Khách hàng</small><br/><strong>${escapeHtml(d.customerName)}</strong></div>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Mã SP</th><th>Tên SP (lịch sử)</th><th>ĐVT</th><th>SL</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead>
+          <tbody>
+            ${(d.items || []).map((it) => `
               <tr>
-                <th>Mã hóa đơn</th>
-                <th>Ngày lập</th>
-                <th>Mã đơn hàng</th>
-                <th>Tổng tiền</th>
-                <th>Thanh toán</th>
-                <th>Trạng thái</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="sales-invoice-rows">
-              <tr><td class="empty-cell" colspan="7">Đang tải danh sách hóa đơn...</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="data-count" id="sales-invoice-count"></p>
-      </div>
-
-      <section class="invoice-detail" id="sales-invoice-detail" hidden></section>
-    </section>
-  `, { active: 'Lịch sử đơn' });
-
-  const filter = root.querySelector('#sales-invoice-filter');
-  const alertEl = root.querySelector('#sales-invoice-error');
-  const detailEl = root.querySelector('#sales-invoice-detail');
-
-  const showError = (error) => {
-    alertEl.textContent = error instanceof ApiError ? error.message : String(error || 'Không thể xử lý yêu cầu.');
-    alertEl.hidden = false;
-  };
-
-  const clearError = () => {
-    alertEl.hidden = true;
-  };
-
-  const load = async () => {
-    clearError();
-    const code = filter.elements.code.value.trim();
-    const fromDate = filter.elements.fromDate.value;
-    const toDate = filter.elements.toDate.value;
-
-    if (fromDate && toDate && fromDate > toDate) {
-      showError('Từ ngày không được lớn hơn đến ngày.');
-      return;
+                <td><span class="mono-code">${escapeHtml(it.productCode)}</span></td>
+                <td>${escapeHtml(it.productName)}</td>
+                <td>${escapeHtml(it.unit)}</td>
+                <td>${it.quantity}</td>
+                <td>${formatCurrency(it.unitPrice)}</td>
+                <td><strong>${formatCurrency(it.lineTotal)}</strong></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        <div style="margin-top:12px;text-align:right;font-size:1.05rem">
+          Tổng thanh toán (${paymentMethodLabel(d.paymentMethod)}): <strong>${formatCurrency(d.totalAmount)}</strong>
+        </div>`;
+      detailBox.querySelector('#sh-close').addEventListener('click', () => { detailBox.hidden = true; });
+    } catch (e) {
+      errBox.textContent = e.message;
+      errBox.hidden = false;
     }
+  }
 
+  async function load(page = 0) {
+    errBox.hidden = true;
+    wrap.innerHTML = '<div class="empty-state">Đang tải danh sách hóa đơn…</div>';
     try {
-      const data = await listSalesInvoices({ code, fromDate, toDate, size: 100 });
-      const list = data.content || [];
-      root.querySelector('#sales-invoice-count').textContent = `${(data.totalElements ?? list.length).toLocaleString('vi-VN')} hóa đơn`;
-      root.querySelector('#sales-invoice-rows').innerHTML = list.length ? list.map((item) => `
-        <tr>
-          <td><strong>${escapeHtml(item.invoiceCode)}</strong></td>
-          <td>${formatDateTime(item.invoiceDate)}</td>
-          <td>${escapeHtml(item.orderCode)}</td>
-          <td><strong>${formatCurrency(item.totalAmount)}</strong></td>
-          <td>${escapeHtml(paymentLabel(item.paymentMethod))}</td>
-          <td><span class="data-status is-active">${escapeHtml(item.status)}</span></td>
-          <td><button class="table-action" type="button" data-sales-invoice-detail="${item.id}">Chi tiết</button></td>
-        </tr>
-      `).join('') : '<tr><td class="empty-cell" colspan="7">Không có hóa đơn phù hợp.</td></tr>';
-    } catch (error) {
-      showError(error);
+      const res = await listSalesInvoices({
+        query: root.querySelector('#sh-code').value.trim(),
+        fromDate: root.querySelector('#sh-from').value,
+        toDate: root.querySelector('#sh-to').value,
+        page,
+        size: 20,
+      });
+      const rows = res.content || [];
+      if (!rows.length) {
+        wrap.innerHTML = '<div class="empty-state">Không tìm thấy hóa đơn hoàn tất nào.</div>';
+        return;
+      }
+      wrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Mã hóa đơn</th><th>Ngày lập (VN)</th><th>Mã đơn hàng</th><th>Khách hàng</th><th>Tổng tiền</th><th>Thanh toán</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(r.invoiceCode)}</span></td>
+                <td>${formatDateTime(r.issuedAt)}</td>
+                <td><span class="mono-code">${escapeHtml(r.orderCode)}</span></td>
+                <td>${escapeHtml(r.customerName)}</td>
+                <td><strong>${formatCurrency(r.totalAmount)}</strong></td>
+                <td>${paymentMethodLabel(r.paymentMethod)}</td>
+                <td><span class="badge badge--ok">${escapeHtml(r.status)}</span></td>
+                <td><button type="button" class="table-action" data-inv-detail="${r.id}">Chi tiết</button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'shinv')}`;
+      bindPagination(wrap, (p) => load(p));
+      wrap.querySelectorAll('[data-inv-detail]').forEach((b) =>
+        b.addEventListener('click', () => openDetail(Number(b.dataset.invDetail))));
+    } catch (e) {
+      wrap.innerHTML = '';
+      errBox.textContent = e.message;
+      errBox.hidden = false;
     }
-  };
+  }
 
-  filter.addEventListener('submit', (event) => {
-    event.preventDefault();
-    load();
+  root.querySelector('#sh-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+  root.querySelector('#sh-reset').addEventListener('click', () => {
+    root.querySelector('#sh-code').value = '';
+    root.querySelector('#sh-from').value = '';
+    root.querySelector('#sh-to').value = '';
+    detailBox.hidden = true;
+    load(0);
   });
-
-  root.querySelector('#sales-invoice-reset').addEventListener('click', () => {
-    filter.elements.code.value = '';
-    filter.elements.fromDate.value = '';
-    filter.elements.toDate.value = '';
-    load();
-  });
-
-  root.addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-sales-invoice-detail]');
-    if (!button) return;
-    clearError();
-    try {
-      const item = await getSalesInvoiceDetail(button.dataset.salesInvoiceDetail);
-      detailEl.hidden = false;
-      detailEl.innerHTML = `
-        <div class="invoice-detail__heading">
-          <div>
-            <p class="eyebrow">Chi tiết hóa đơn bán hàng (FR-BIL-04)</p>
-            <h3>${escapeHtml(item.invoiceCode)}</h3>
-          </div>
-          <strong>${formatCurrency(item.totalAmount)}</strong>
-        </div>
-        <dl class="invoice-meta">
-          <div><dt>Đơn hàng</dt><dd>${escapeHtml(item.orderCode)}</dd></div>
-          <div><dt>Khách hàng</dt><dd>${escapeHtml(item.customerName || 'Khách lẻ')}</dd></div>
-          <div><dt>Nhân viên</dt><dd>${escapeHtml(item.createdBy || '—')}</dd></div>
-          <div><dt>Thanh toán</dt><dd>${escapeHtml(paymentLabel(item.paymentMethod))}</dd></div>
-          <div><dt>Ngày lập</dt><dd>${formatDateTime(item.invoiceDate)}</dd></div>
-        </dl>
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr><th>Mã SP</th><th>Sản phẩm</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr>
-            </thead>
-            <tbody>
-              ${(item.lines || []).map((line) => `
-                <tr>
-                  <td>${escapeHtml(line.productCode)}</td>
-                  <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
-                  <td>${line.quantity}</td>
-                  <td>${formatCurrency(line.unitPrice)}</td>
-                  <td><strong>${formatCurrency(line.lineTotal)}</strong></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-      detailEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } catch (error) {
-      showError(error);
-    }
-  });
-
-  await load();
+  await load(0);
 }

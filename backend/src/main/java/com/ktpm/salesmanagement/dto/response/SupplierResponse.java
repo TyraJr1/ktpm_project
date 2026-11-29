@@ -1,12 +1,16 @@
 package com.ktpm.salesmanagement.dto.response;
 
+import java.time.Instant;
+
 public record SupplierResponse(
         Long id,
-        String supplierCode,
-        String supplierName,
+        String code,
+        String name,
         String phone,
         String email,
-        String address,
-        String status
+        String status,
+        Long rowVersion,
+        Instant createdAt,
+        Instant updatedAt
 ) {
 }

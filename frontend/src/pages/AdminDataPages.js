@@ -1,297 +1,865 @@
 import {
-  ApiError, getInvoiceDetail, listCategories, listInventory, listInvoices, listProducts,
-  listSuppliers, saveCategory, saveProduct, saveSupplier, updateProductStatus, uploadProductImage,
+  deleteCategory, deleteProduct, deleteSupplier, getInvoiceDetail, listActiveCategories,
+  listCategories, listInventory, listInvoices, listProducts, listSuppliers,
+  saveCategory, saveProduct, saveSupplier, updateCategoryStatus, updateProductStatus,
+  updateSupplierStatus, uploadProductImage,
 } from '../api/client.js';
 import { renderShell } from '../components/AppShell.js';
+import {
+  bindPagination, escapeHtml, formatCurrency, formatDateOnly, formatDateTime,
+  newOperationId, paymentMethodLabel, renderPaginationHtml, stockAlertBadge,
+} from '../utils/format.js';
 import { renderProductMedia, renderProductThumb } from '../utils/productImage.js';
 
-const esc = (value) => String(value ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#039;');
-const money = (value) => new Intl.NumberFormat('vi-VN', {
-  style: 'currency', currency: 'VND', maximumFractionDigits: 0,
-}).format(Number(value || 0));
-const dateTime = (value) => value ? new Intl.DateTimeFormat('vi-VN', {
-  dateStyle: 'short', timeStyle: 'short',
-}).format(new Date(value)) : '—';
+const showErr = (box, err) => {
+  box.textContent = err?.message || 'Thao tác không thành công.';
+  box.hidden = false;
+};
 
-function statusBadge(status) {
-  const active = status === 'ACTIVE';
-  return `<span class="data-status ${active ? 'is-active' : 'is-inactive'}">${active ? 'Hoạt động' : 'Ngừng hoạt động'}</span>`;
-}
-
-function pageLayout(title, description, body, action = '') {
-  return `
-    <section class="admin-page">
-      <header class="admin-page__heading"><div><h2>${title}</h2><p>${description}</p></div>${action}</header>
-      <div class="form-alert" id="page-error" role="alert" hidden></div>
-      ${body}
-    </section>`;
-}
-
-function showError(root, error) {
-  const alert = root.querySelector('#page-error');
-  alert.textContent = error instanceof ApiError ? error.message : 'Không thể xử lý yêu cầu.';
-  alert.hidden = false;
-}
-
-function clearError(root) {
-  const alert = root.querySelector('#page-error');
-  if (alert) alert.hidden = true;
-}
-
-function editorActions() {
-  return '<div class="editor-actions"><button class="button button--ghost" type="button" data-cancel>Hủy</button><button class="button button--primary" type="submit">Lưu</button></div>';
-}
-
+// ── 1. Danh mục sản phẩm (UC-QL02.01..05) ──
 export async function renderCategoryPage(root, auth) {
-  renderShell(root, auth, pageLayout('Danh mục sản phẩm', 'Quản lý danh mục đang lưu trong cơ sở dữ liệu.', `
-    <form class="data-editor" id="category-form" hidden>
-      <input type="hidden" name="id">
-      <div class="editor-grid">
-        <label>Tên danh mục<input name="categoryName" maxlength="150" required></label>
-        <label>Trạng thái<select name="status"><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select></label>
-        <label class="editor-grid__wide">Mô tả<textarea name="description" maxlength="255" rows="3"></textarea></label>
-      </div>${editorActions()}
+  renderShell(root, auth, `
+    <div class="admin-page__heading">
+      <div><h2>Quản lý danh mục sản phẩm</h2><p>Tên danh mục duy nhất không phân biệt hoa/thường. Chỉ xóa được khi chưa có sản phẩm liên kết.</p></div>
+      <button class="button button--primary" id="cat-add" type="button">+ Thêm danh mục</button>
+    </div>
+    <div class="data-editor" id="cat-editor" hidden>
+      <h3 id="cat-editor-title">Thêm danh mục</h3>
+      <form id="cat-form" novalidate>
+        <input type="hidden" id="cat-id" />
+        <input type="hidden" id="cat-rv" />
+        <div class="editor-grid">
+          <label>Tên danh mục *<input id="cat-name" maxlength="150" required placeholder="VD: Bút viết" /></label>
+        </div>
+        <div class="form-alert" id="cat-form-err" hidden></div>
+        <div class="editor-actions">
+          <button class="button button--primary" type="submit" id="cat-save">Lưu</button>
+          <button class="button button--ghost" type="button" id="cat-cancel">Hủy</button>
+        </div>
+      </form>
+    </div>
+    <form class="data-filter" id="cat-filter">
+      <input id="cat-q" placeholder="Tìm theo tên danh mục…" />
+      <select id="cat-status">
+        <option value="">Tất cả trạng thái</option>
+        <option value="ACTIVE">Đang hoạt động</option>
+        <option value="INACTIVE">Ngừng hoạt động</option>
+      </select>
+      <button class="button button--ghost" type="submit">Lọc</button>
+      <button class="button button--ghost" type="button" id="cat-reset">Tất cả</button>
     </form>
-    <div class="data-panel"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Tên danh mục</th><th>Mô tả</th><th>Trạng thái</th><th></th></tr></thead><tbody id="category-rows"></tbody></table></div></div>
-  `, '<button class="button button--primary" type="button" id="new-category">Thêm danh mục</button>'), { active: 'Danh mục' });
+    <div class="form-alert" id="cat-list-err" hidden></div>
+    <div class="notice-box notice-box--info" id="cat-notice" hidden></div>
+    <div class="data-panel"><div id="cat-table-wrap"></div></div>
+  `, { active: 'Danh mục', eyebrow: 'Quản trị Danh mục' });
 
-  const form = root.querySelector('#category-form');
-  let records = [];
-  const load = async () => {
-    clearError(root);
-    try {
-      records = await listCategories();
-      root.querySelector('#category-rows').innerHTML = records.length ? records.map((item) => `
-        <tr><td><strong>${esc(item.categoryName)}</strong></td><td>${esc(item.description || '—')}</td><td>${statusBadge(item.status)}</td><td><button class="table-action" data-edit="${item.id}">Sửa</button></td></tr>`).join('')
-        : '<tr><td class="empty-cell" colspan="4">Chưa có danh mục.</td></tr>';
-    } catch (error) { showError(root, error); }
+  let currentPage = 0;
+  let editorOpId = newOperationId();
+  let lastRows = [];
+  const editor = root.querySelector('#cat-editor');
+  const formErr = root.querySelector('#cat-form-err');
+  const listErr = root.querySelector('#cat-list-err');
+  const notice = root.querySelector('#cat-notice');
+  const tableWrap = root.querySelector('#cat-table-wrap');
+
+  const openEditor = (row = null) => {
+    editorOpId = newOperationId();
+    formErr.hidden = true;
+    root.querySelector('#cat-editor-title').textContent = row ? `Cập nhật danh mục #${row.id}` : 'Thêm danh mục';
+    root.querySelector('#cat-id').value = row ? String(row.id) : '';
+    root.querySelector('#cat-rv').value = row ? String(row.rowVersion ?? 0) : '';
+    root.querySelector('#cat-name').value = row ? row.name : '';
+    editor.hidden = false;
   };
-  const open = (item = null) => {
-    form.hidden = false;
-    form.elements.id.value = item?.id || '';
-    form.elements.categoryName.value = item?.categoryName || '';
-    form.elements.description.value = item?.description || '';
-    form.elements.status.value = item?.status || 'ACTIVE';
-    form.elements.categoryName.focus();
-  };
-  root.querySelector('#new-category').addEventListener('click', () => open());
-  root.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-edit]');
-    if (button) open(records.find((item) => item.id === Number(button.dataset.edit)));
-    if (event.target.closest('[data-cancel]')) form.hidden = true;
-  });
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault(); clearError(root);
+
+  async function load(page = 0) {
+    currentPage = page;
+    listErr.hidden = true;
+    tableWrap.innerHTML = '<div class="empty-state">Đang tải danh mục…</div>';
     try {
-      await saveCategory(form.elements.id.value || null, {
-        categoryName: form.elements.categoryName.value,
-        description: form.elements.description.value,
-        status: form.elements.status.value,
+      const res = await listCategories({
+        query: root.querySelector('#cat-q').value.trim(),
+        status: root.querySelector('#cat-status').value,
+        page,
+        size: 20,
       });
-      form.hidden = true; await load();
-    } catch (error) { showError(root, error); }
+      lastRows = res.content || [];
+      if (!lastRows.length) {
+        tableWrap.innerHTML = '<div class="empty-state">Không có danh mục nào phù hợp điều kiện tìm kiếm.</div>';
+        return;
+      }
+      tableWrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>ID</th><th>Tên danh mục</th><th>Số SP</th><th>Trạng thái</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
+          <tbody>
+            ${lastRows.map((c) => `
+              <tr>
+                <td>#${c.id}</td>
+                <td><strong>${escapeHtml(c.name)}</strong></td>
+                <td>${c.productCount}</td>
+                <td><span class="data-status ${c.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}">${c.status === 'ACTIVE' ? 'Hoạt động' : 'Ngừng hoạt động'}</span></td>
+                <td>${formatDateTime(c.updatedAt)}</td>
+                <td>
+                  <div class="table-actions">
+                    <button type="button" class="table-action" data-edit="${c.id}">Sửa</button>
+                    <button type="button" class="table-action" data-toggle="${c.id}">${c.status === 'ACTIVE' ? 'Ngừng' : 'Kích hoạt'}</button>
+                    <button type="button" class="table-action table-action--danger" data-del="${c.id}">Xóa</button>
+                  </div>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'cat')}`;
+
+      bindPagination(tableWrap, (p) => load(p));
+      tableWrap.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.edit));
+        if (row) openEditor(row);
+      }));
+      tableWrap.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.toggle));
+        if (!row) return;
+        const nextStatus = row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+        if (!confirm(`Xác nhận ${nextStatus === 'INACTIVE' ? 'ngừng hoạt động' : 'kích hoạt lại'} danh mục "${row.name}"?`)) return;
+        try {
+          await updateCategoryStatus(row.id, { status: nextStatus, rowVersion: row.rowVersion }, newOperationId());
+          notice.textContent = 'Cập nhật trạng thái danh mục thành công.';
+          notice.hidden = false;
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+        }
+      }));
+      tableWrap.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.del));
+        if (!row) return;
+        if (!confirm(`Xác nhận xóa vĩnh viễn danh mục "${row.name}"? (Chỉ xóa được khi không còn sản phẩm liên kết)`)) return;
+        try {
+          await deleteCategory(row.id, row.rowVersion, newOperationId());
+          notice.textContent = 'Đã xóa danh mục.';
+          notice.hidden = false;
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+          if (err.errorCode === 'CATEGORY_HAS_PRODUCTS' && row.status === 'ACTIVE'
+            && confirm(`${err.message}\n\nBạn có muốn chuyển danh mục "${row.name}" sang Ngừng hoạt động ngay bây giờ không?`)) {
+            try {
+              await updateCategoryStatus(row.id, { status: 'INACTIVE', rowVersion: row.rowVersion }, newOperationId());
+              notice.textContent = `Đã chuyển danh mục "${row.name}" sang Ngừng hoạt động.`;
+              notice.hidden = false;
+              listErr.hidden = true;
+              await load(currentPage);
+            } catch (e2) {
+              showErr(listErr, e2);
+            }
+          }
+        }
+      }));
+    } catch (err) {
+      tableWrap.innerHTML = '';
+      showErr(listErr, err);
+    }
+  }
+
+  root.querySelector('#cat-add').addEventListener('click', () => openEditor(null));
+  root.querySelector('#cat-cancel').addEventListener('click', () => { editor.hidden = true; });
+  root.querySelector('#cat-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+  root.querySelector('#cat-reset').addEventListener('click', () => {
+    root.querySelector('#cat-q').value = '';
+    root.querySelector('#cat-status').value = '';
+    load(0);
   });
-  await load();
+
+  root.querySelector('#cat-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formErr.hidden = true;
+    const id = root.querySelector('#cat-id').value;
+    const rv = root.querySelector('#cat-rv').value;
+    const name = root.querySelector('#cat-name').value.trim();
+    if (!name) {
+      showErr(formErr, { message: 'Tên danh mục không được để trống.' });
+      return;
+    }
+    const saveBtn = root.querySelector('#cat-save');
+    saveBtn.disabled = true;
+    try {
+      await saveCategory(id || null, { name, rowVersion: id ? Number(rv) : null }, editorOpId);
+      editor.hidden = true;
+      notice.textContent = id ? 'Cập nhật danh mục thành công.' : 'Thêm danh mục thành công.';
+      notice.hidden = false;
+      await load(id ? currentPage : 0);
+    } catch (err) {
+      if (err.status === 400 || err.status === 409) editorOpId = newOperationId();
+      showErr(formErr, err);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  await load(0);
 }
 
+// ── 2. Sản phẩm (UC-QL03.01..04) ──
 export async function renderProductPage(root, auth) {
-  renderShell(root, auth, pageLayout('Sản phẩm', 'Tạo, cập nhật, tải hình ảnh, tìm kiếm và thay đổi trạng thái sản phẩm.', `
-    <form class="data-editor" id="product-form" hidden>
-      <input type="hidden" name="id">
-      <input type="hidden" name="imageUrl">
-      <div class="editor-grid editor-grid--three">
-        <label>Mã sản phẩm<input name="productCode" maxlength="50" required></label>
-        <label>Tên sản phẩm<input name="productName" maxlength="200" required></label>
-        <label>Danh mục<select name="categoryId" required></select></label>
-        <label>Giá bán<input name="salePrice" type="number" min="0" step="0.01" required></label>
-        <label>Trạng thái<select name="status"><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select></label>
-        <label class="editor-grid__wide">Mô tả<textarea name="description" maxlength="500" rows="3"></textarea></label>
-        <div class="editor-grid__wide">
-          <span style="color:#334b5d;font-size:.72rem;font-weight:600;display:block;">Hình ảnh sản phẩm</span>
-          <div class="product-upload-field">
-            <div id="product-image-preview">${renderProductThumb('', 'Xem trước hình ảnh', 'lg')}</div>
-            <div class="product-upload-field__controls">
-              <div class="product-upload-field__actions">
-                <input name="imageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
-                <button class="button button--ghost" type="button" id="clear-product-image" hidden>Xóa ảnh</button>
-              </div>
-              <small class="product-upload-field__hint" id="product-image-hint">Chọn tệp ảnh từ bộ nhớ máy tính (JPG, PNG, WEBP, GIF — tối đa 5MB).</small>
+  renderShell(root, auth, `
+    <div class="admin-page__heading">
+      <div><h2>Quản lý sản phẩm</h2><p>Không cho sửa trực tiếp tồn kho tại đây; sản phẩm mới tồn ban đầu = 0. Chỉ chấp nhận ảnh JPG, PNG, WEBP tối đa 5 MB.</p></div>
+      <button class="button button--primary" id="pro-add" type="button">+ Thêm sản phẩm</button>
+    </div>
+    <div class="data-editor" id="pro-editor" hidden>
+      <h3 id="pro-editor-title">Thêm sản phẩm</h3>
+      <form id="pro-form" novalidate>
+        <input type="hidden" id="pro-id" />
+        <input type="hidden" id="pro-rv" />
+        <div class="editor-grid editor-grid--three">
+          <label>Mã sản phẩm *<input id="pro-code" maxlength="50" required placeholder="VD: SP009" /></label>
+          <label>Tên sản phẩm *<input id="pro-name" maxlength="255" required placeholder="VD: Bút bi xanh" /></label>
+          <label>Danh mục *<select id="pro-category" required></select></label>
+          <label>Đơn vị tính *<input id="pro-unit" maxlength="50" required placeholder="VD: Cây" /></label>
+          <label>Giá bán (VNĐ nguyên ≥ 0) *<input id="pro-price" type="number" min="0" step="1" required /></label>
+          <label>Tồn hiện tại (chỉ đọc)<input id="pro-stock-ro" disabled value="0" /></label>
+        </div>
+        <div class="product-upload-field">
+          <div id="pro-img-preview"></div>
+          <div class="product-upload-field__controls">
+            <label style="font-size:.74rem;font-weight:600">Ảnh sản phẩm (tùy chọn)</label>
+            <div class="product-upload-field__actions">
+              <input id="pro-file" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" />
+              <button type="button" class="button button--ghost button--sm" id="pro-clear-img">Bỏ ảnh</button>
             </div>
+            <input type="hidden" id="pro-img-path" />
+            <span class="product-upload-field__hint">Định dạng JPG / PNG / WEBP, dung lượng tối đa 5 MB (không hỗ trợ GIF).</span>
           </div>
         </div>
-      </div>${editorActions()}
+        <div class="form-alert" id="pro-form-err" hidden></div>
+        <div class="editor-actions">
+          <button class="button button--primary" type="submit" id="pro-save">Lưu sản phẩm</button>
+          <button class="button button--ghost" type="button" id="pro-cancel">Hủy</button>
+        </div>
+      </form>
+    </div>
+    <form class="data-filter" id="pro-filter" style="grid-template-columns:minmax(200px,1fr) minmax(160px,220px) minmax(150px,190px) auto auto">
+      <input id="pro-q" placeholder="Tìm theo mã hoặc tên sản phẩm…" />
+      <select id="pro-cat-filter"><option value="">Tất cả danh mục</option></select>
+      <select id="pro-status-filter">
+        <option value="">Tất cả trạng thái</option>
+        <option value="ACTIVE">Đang kinh doanh</option>
+        <option value="INACTIVE">Ngừng kinh doanh</option>
+      </select>
+      <button class="button button--ghost" type="submit">Lọc</button>
+      <button class="button button--ghost" type="button" id="pro-reset">Tất cả</button>
     </form>
-    <form class="data-filter" id="product-filter"><input name="query" placeholder="Tìm theo mã hoặc tên"><select name="status"><option value="">Tất cả trạng thái</option><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select><button class="button button--ghost">Tìm kiếm</button></form>
-    <div class="data-panel"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Danh mục</th><th>Giá bán</th><th>Tồn</th><th>Trạng thái</th><th></th></tr></thead><tbody id="product-rows"></tbody></table></div><p class="data-count" id="product-count"></p></div>
-  `, '<button class="button button--primary" type="button" id="new-product">Thêm sản phẩm</button>'), { active: 'Sản phẩm' });
+    <div class="form-alert" id="pro-list-err" hidden></div>
+    <div class="notice-box notice-box--info" id="pro-notice" hidden></div>
+    <div class="data-panel"><div id="pro-table-wrap"></div></div>
+  `, { active: 'Sản phẩm', eyebrow: 'Quản trị Sản phẩm' });
 
-  const form = root.querySelector('#product-form');
-  const filter = root.querySelector('#product-filter');
-  const imagePreview = root.querySelector('#product-image-preview');
-  const clearImageBtn = root.querySelector('#clear-product-image');
-  const imageHint = root.querySelector('#product-image-hint');
-  let categories = [];
-  let records = [];
-  let previewObjectUrl = null;
+  let currentPage = 0;
+  let editorOpId = newOperationId();
+  let lastRows = [];
+  let allCategories = [];
 
-  const revokePreviewUrl = () => {
-    if (previewObjectUrl) {
-      URL.revokeObjectURL(previewObjectUrl);
-      previewObjectUrl = null;
+  const editor = root.querySelector('#pro-editor');
+  const formErr = root.querySelector('#pro-form-err');
+  const listErr = root.querySelector('#pro-list-err');
+  const notice = root.querySelector('#pro-notice');
+  const tableWrap = root.querySelector('#pro-table-wrap');
+  const imgPreview = root.querySelector('#pro-img-preview');
+  const imgPathInput = root.querySelector('#pro-img-path');
+
+  const refreshImgPreview = (path, name = 'SP') => {
+    imgPreview.innerHTML = renderProductThumb(path, name, 'lg');
+  };
+
+  async function loadCategoriesDropdowns(selectedInactiveCat = null) {
+    const [allPage, activeList] = await Promise.all([
+      listCategories({ size: 100, page: 0 }),
+      listActiveCategories(),
+    ]);
+    allCategories = allPage.content || [];
+    const filterSel = root.querySelector('#pro-cat-filter');
+    const prevFilter = filterSel.value;
+    filterSel.innerHTML = '<option value="">Tất cả danh mục</option>'
+      + allCategories.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}${c.status === 'INACTIVE' ? ' (Ngừng)' : ''}</option>`).join('');
+    filterSel.value = prevFilter;
+
+    const formSel = root.querySelector('#pro-category');
+    const options = [...activeList];
+    if (selectedInactiveCat && !options.some((c) => c.id === selectedInactiveCat.id)) {
+      options.push(selectedInactiveCat);
     }
+    formSel.innerHTML = options.map((c) =>
+      `<option value="${c.id}">${escapeHtml(c.name)}${c.status === 'INACTIVE' ? ' (Đang ngừng - chỉ giữ nguyên)' : ''}</option>`
+    ).join('');
+  }
+
+  const openEditor = async (row = null) => {
+    editorOpId = newOperationId();
+    formErr.hidden = true;
+    const inactiveCat = row && row.categoryStatus === 'INACTIVE'
+      ? { id: row.categoryId, name: row.categoryName, status: 'INACTIVE' }
+      : null;
+    await loadCategoriesDropdowns(inactiveCat);
+
+    root.querySelector('#pro-editor-title').textContent = row ? `Cập nhật sản phẩm ${row.code}` : 'Thêm sản phẩm';
+    root.querySelector('#pro-id').value = row ? String(row.id) : '';
+    root.querySelector('#pro-rv').value = row ? String(row.rowVersion ?? 0) : '';
+    root.querySelector('#pro-code').value = row ? row.code : '';
+    root.querySelector('#pro-name').value = row ? row.name : '';
+    if (row) root.querySelector('#pro-category').value = String(row.categoryId);
+    root.querySelector('#pro-unit').value = row ? row.unit : '';
+    root.querySelector('#pro-price').value = row ? String(row.salePrice) : '0';
+    root.querySelector('#pro-stock-ro').value = row ? String(row.stockQuantity) : '0';
+    imgPathInput.value = row?.imagePath || '';
+    root.querySelector('#pro-file').value = '';
+    refreshImgPreview(row?.imagePath || '', row?.name || 'SP');
+    editor.hidden = false;
   };
 
-  const syncImagePreview = (src, label = 'Xem trước hình ảnh') => {
-    imagePreview.innerHTML = renderProductThumb(src, label, 'lg');
-    clearImageBtn.hidden = !src;
-  };
-
-  const load = async () => {
-    clearError(root);
-    try {
-      const data = await listProducts({ query: filter.elements.query.value, status: filter.elements.status.value, size: 100 });
-      records = data.content;
-      root.querySelector('#product-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} sản phẩm`;
-      root.querySelector('#product-rows').innerHTML = records.length ? records.map((item) => `
-        <tr><td><strong>${esc(item.productCode)}</strong></td><td>${renderProductMedia(item.imageUrl, item.productName)}</td><td>${esc(item.categoryName)}</td><td>${money(item.salePrice)}</td><td>${item.stockQuantity}</td><td>${statusBadge(item.status)}</td><td class="table-actions"><button class="table-action" data-product-edit="${item.id}">Sửa</button><button class="table-action" data-product-status="${item.id}" data-status="${item.status}">${item.status === 'ACTIVE' ? 'Ngừng' : 'Kích hoạt'}</button></td></tr>`).join('')
-        : '<tr><td class="empty-cell" colspan="7">Không có sản phẩm phù hợp.</td></tr>';
-    } catch (error) { showError(root, error); }
-  };
-  const open = (item = null) => {
-    revokePreviewUrl();
-    form.hidden = false;
-    form.elements.id.value = item?.id || '';
-    form.elements.imageUrl.value = item?.imageUrl || '';
-    form.elements.imageFile.value = '';
-    form.elements.productCode.value = item?.productCode || '';
-    form.elements.productName.value = item?.productName || '';
-    form.elements.salePrice.value = item?.salePrice ?? '';
-    form.elements.status.value = item?.status || 'ACTIVE';
-    form.elements.description.value = item?.description || '';
-    form.elements.categoryId.innerHTML = categories.filter((category) => category.status === 'ACTIVE' || category.id === item?.categoryId)
-      .map((category) => `<option value="${category.id}">${esc(category.categoryName)}</option>`).join('');
-    form.elements.categoryId.value = item?.categoryId || form.elements.categoryId.value;
-    syncImagePreview(item?.imageUrl || '', item?.productName || 'Xem trước hình ảnh');
-    imageHint.textContent = item?.imageUrl
-      ? 'Đang dùng ảnh hiện có. Chọn tệp mới để thay đổi hoặc nhấn "Xóa ảnh".'
-      : 'Chọn tệp ảnh từ bộ nhớ máy tính (JPG, PNG, WEBP, GIF — tối đa 5MB).';
-    form.elements.productCode.focus();
-  };
-
-  form.elements.imageFile.addEventListener('change', () => {
-    clearError(root);
-    revokePreviewUrl();
-    const file = form.elements.imageFile.files?.[0];
-    if (!file) {
-      syncImagePreview(form.elements.imageUrl.value, form.elements.productName.value);
-      return;
-    }
+  root.querySelector('#pro-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    formErr.hidden = true;
     if (file.size > 5 * 1024 * 1024) {
-      form.elements.imageFile.value = '';
-      showError(new ApiError(400, 'Kích thước hình ảnh không được vượt quá 5MB.'));
+      showErr(formErr, { message: 'Kích thước ảnh vượt quá giới hạn tối đa 5 MB.' });
+      e.target.value = '';
       return;
     }
-    previewObjectUrl = URL.createObjectURL(file);
-    syncImagePreview(previewObjectUrl, file.name);
-    imageHint.textContent = `Đã chọn: ${file.name} (${(file.size / 1024).toFixed(0)} KB). Nhấn "Lưu" để tải lên.`;
-  });
-
-  clearImageBtn.addEventListener('click', () => {
-    revokePreviewUrl();
-    form.elements.imageFile.value = '';
-    form.elements.imageUrl.value = '';
-    syncImagePreview('');
-    imageHint.textContent = 'Đã bỏ chọn hình ảnh. Nhấn "Lưu" để cập nhật.';
-  });
-
-  try { categories = await listCategories(); } catch (error) { showError(root, error); }
-  root.querySelector('#new-product').addEventListener('click', () => open());
-  root.addEventListener('click', async (event) => {
-    const edit = event.target.closest('[data-product-edit]');
-    if (edit) open(records.find((item) => item.id === Number(edit.dataset.productEdit)));
-    const status = event.target.closest('[data-product-status]');
-    if (status) {
-      try { await updateProductStatus(status.dataset.productStatus, status.dataset.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'); await load(); }
-      catch (error) { showError(root, error); }
-    }
-    if (event.target.closest('[data-cancel]')) {
-      revokePreviewUrl();
-      form.hidden = true;
-    }
-  });
-  filter.addEventListener('submit', (event) => { event.preventDefault(); load(); });
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault(); clearError(root);
-    const submitBtn = form.querySelector('button[type="submit"]');
-    submitBtn.disabled = true;
     try {
-      let imageUrl = form.elements.imageUrl.value || null;
-      const selectedFile = form.elements.imageFile.files?.[0];
-      if (selectedFile) {
-        const uploaded = await uploadProductImage(selectedFile);
-        imageUrl = uploaded.imageUrl;
-      }
-      await saveProduct(form.elements.id.value || null, {
-        categoryId: Number(form.elements.categoryId.value), productCode: form.elements.productCode.value,
-        productName: form.elements.productName.value, salePrice: Number(form.elements.salePrice.value),
-        status: form.elements.status.value, description: form.elements.description.value,
-        imageUrl,
+      const res = await uploadProductImage(file);
+      imgPathInput.value = res.imagePath;
+      refreshImgPreview(res.imagePath, root.querySelector('#pro-name').value || 'SP');
+    } catch (err) {
+      showErr(formErr, err);
+      e.target.value = '';
+    }
+  });
+
+  root.querySelector('#pro-clear-img').addEventListener('click', () => {
+    imgPathInput.value = '';
+    root.querySelector('#pro-file').value = '';
+    refreshImgPreview('', root.querySelector('#pro-name').value || 'SP');
+  });
+
+  async function load(page = 0) {
+    currentPage = page;
+    listErr.hidden = true;
+    tableWrap.innerHTML = '<div class="empty-state">Đang tải danh sách sản phẩm…</div>';
+    try {
+      const res = await listProducts({
+        query: root.querySelector('#pro-q').value.trim(),
+        categoryId: root.querySelector('#pro-cat-filter').value,
+        status: root.querySelector('#pro-status-filter').value,
+        page,
+        size: 20,
       });
-      revokePreviewUrl();
-      form.hidden = true; await load();
-    } catch (error) { showError(root, error); }
-    finally { submitBtn.disabled = false; }
+      lastRows = res.content || [];
+      if (!lastRows.length) {
+        tableWrap.innerHTML = '<div class="empty-state">Không có sản phẩm nào phù hợp điều kiện lọc.</div>';
+        return;
+      }
+      tableWrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Mã</th><th>Sản phẩm</th><th>Danh mục</th><th>ĐVT</th><th>Giá bán</th><th>Tồn</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+          <tbody>
+            ${lastRows.map((p) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(p.code)}</span></td>
+                <td>${renderProductMedia(p.imagePath, p.name, '', 'sm')}</td>
+                <td>${escapeHtml(p.categoryName)}</td>
+                <td>${escapeHtml(p.unit)}</td>
+                <td><strong>${formatCurrency(p.salePrice)}</strong></td>
+                <td>${p.stockQuantity} ${stockAlertBadge(p.stockQuantity, p.alertLevel)}</td>
+                <td><span class="data-status ${p.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}">${p.status === 'ACTIVE' ? 'Kinh doanh' : 'Ngừng bán'}</span></td>
+                <td>
+                  <div class="table-actions">
+                    <button type="button" class="table-action" data-edit="${p.id}">Sửa</button>
+                    <button type="button" class="table-action" data-toggle="${p.id}">${p.status === 'ACTIVE' ? 'Ngừng bán' : 'Khôi phục'}</button>
+                    <button type="button" class="table-action table-action--danger" data-del="${p.id}">Xóa</button>
+                  </div>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'pro')}`;
+
+      bindPagination(tableWrap, (p) => load(p));
+      tableWrap.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.edit));
+        if (row) openEditor(row);
+      }));
+      tableWrap.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.toggle));
+        if (!row) return;
+        const nextStatus = row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+        const msg = nextStatus === 'INACTIVE'
+          ? `Xác nhận NGỪNG KINH DOANH sản phẩm "${row.name}"? (Lịch sử và tồn hiện tại vẫn giữ nguyên)`
+          : `Xác nhận KHÔI PHỤC kinh doanh sản phẩm "${row.name}"?`;
+        if (!confirm(msg)) return;
+        try {
+          await updateProductStatus(row.id, { status: nextStatus, rowVersion: row.rowVersion }, newOperationId());
+          notice.textContent = 'Cập nhật trạng thái sản phẩm thành công.';
+          notice.hidden = false;
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+        }
+      }));
+      tableWrap.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.del));
+        if (!row) return;
+        if (!confirm(`Xác nhận xóa vĩnh viễn sản phẩm "${row.name}"? (Chỉ xóa được khi tồn = 0 và chưa phát sinh chứng từ/phiếu chờ)`)) return;
+        try {
+          await deleteProduct(row.id, row.rowVersion, newOperationId());
+          notice.textContent = 'Đã xóa sản phẩm.';
+          notice.hidden = false;
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+          if ((err.errorCode === 'PRODUCT_HAS_LINKED_DATA' || err.errorCode === 'PRODUCT_HAS_STOCK')
+            && row.status === 'ACTIVE'
+            && confirm(`${err.message}\n\nBạn có muốn NGỪNG KINH DOANH sản phẩm "${row.name}" thay cho việc xóa không?`)) {
+            try {
+              await updateProductStatus(row.id, { status: 'INACTIVE', rowVersion: row.rowVersion }, newOperationId());
+              notice.textContent = `Đã chuyển "${row.name}" sang Ngừng kinh doanh.`;
+              notice.hidden = false;
+              listErr.hidden = true;
+              await load(currentPage);
+            } catch (e2) {
+              showErr(listErr, e2);
+            }
+          }
+        }
+      }));
+    } catch (err) {
+      tableWrap.innerHTML = '';
+      showErr(listErr, err);
+    }
+  }
+
+  root.querySelector('#pro-add').addEventListener('click', () => openEditor(null));
+  root.querySelector('#pro-cancel').addEventListener('click', () => { editor.hidden = true; });
+  root.querySelector('#pro-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+  root.querySelector('#pro-reset').addEventListener('click', () => {
+    root.querySelector('#pro-q').value = '';
+    root.querySelector('#pro-cat-filter').value = '';
+    root.querySelector('#pro-status-filter').value = '';
+    load(0);
   });
-  await load();
-}
 
-export async function renderSupplierPage(root, auth) {
-  renderShell(root, auth, pageLayout('Nhà cung cấp', 'Quản lý và tra cứu nhà cung cấp đang lưu.', `
-    <form class="data-editor" id="supplier-form" hidden><input type="hidden" name="id"><div class="editor-grid editor-grid--three">
-      <label>Mã nhà cung cấp<input name="supplierCode" maxlength="50" required></label><label>Tên nhà cung cấp<input name="supplierName" maxlength="200" required></label><label>Trạng thái<select name="status"><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select></label>
-      <label>Điện thoại<input name="phone" maxlength="20"></label><label>Email<input name="email" type="email" maxlength="150"></label><label>Địa chỉ<input name="address" maxlength="255"></label>
-    </div>${editorActions()}</form>
-    <form class="data-filter" id="supplier-filter"><input name="query" placeholder="Tìm theo mã hoặc tên"><select name="status"><option value="">Tất cả trạng thái</option><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select><button class="button button--ghost">Tìm kiếm</button></form>
-    <div class="data-panel"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã</th><th>Nhà cung cấp</th><th>Liên hệ</th><th>Địa chỉ</th><th>Trạng thái</th><th></th></tr></thead><tbody id="supplier-rows"></tbody></table></div><p class="data-count" id="supplier-count"></p></div>
-  `, '<button class="button button--primary" type="button" id="new-supplier">Thêm nhà cung cấp</button>'), { active: 'Nhà cung cấp' });
-  const form = root.querySelector('#supplier-form'); const filter = root.querySelector('#supplier-filter'); let records = [];
-  const load = async () => {
-    clearError(root);
+  root.querySelector('#pro-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formErr.hidden = true;
+    const id = root.querySelector('#pro-id').value;
+    const rv = root.querySelector('#pro-rv').value;
+    const payload = {
+      code: root.querySelector('#pro-code').value.trim(),
+      name: root.querySelector('#pro-name').value.trim(),
+      categoryId: Number(root.querySelector('#pro-category').value),
+      unit: root.querySelector('#pro-unit').value.trim(),
+      salePrice: Number(root.querySelector('#pro-price').value),
+      imagePath: imgPathInput.value.trim() || null,
+      rowVersion: id ? Number(rv) : null,
+    };
+    const saveBtn = root.querySelector('#pro-save');
+    saveBtn.disabled = true;
     try {
-      const data = await listSuppliers({ query: filter.elements.query.value, status: filter.elements.status.value, size: 100 }); records = data.content;
-      root.querySelector('#supplier-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} nhà cung cấp`;
-      root.querySelector('#supplier-rows').innerHTML = records.length ? records.map((item) => `<tr><td><strong>${esc(item.supplierCode)}</strong></td><td>${esc(item.supplierName)}</td><td>${esc(item.phone || '—')}<br><small>${esc(item.email || '')}</small></td><td>${esc(item.address || '—')}</td><td>${statusBadge(item.status)}</td><td><button class="table-action" data-supplier-edit="${item.id}">Sửa</button></td></tr>`).join('') : '<tr><td class="empty-cell" colspan="6">Không có nhà cung cấp phù hợp.</td></tr>';
-    } catch (error) { showError(root, error); }
+      await saveProduct(id || null, payload, editorOpId);
+      editor.hidden = true;
+      notice.textContent = id ? 'Cập nhật sản phẩm thành công.' : 'Thêm sản phẩm thành công.';
+      notice.hidden = false;
+      await load(id ? currentPage : 0);
+    } catch (err) {
+      if (err.status === 400 || err.status === 409) editorOpId = newOperationId();
+      showErr(formErr, err);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  await loadCategoriesDropdowns();
+  await load(0);
+}
+
+// ── 3. Nhà cung cấp (UC-QL04.01..04) ──
+export async function renderSupplierPage(root, auth) {
+  renderShell(root, auth, `
+    <div class="admin-page__heading">
+      <div><h2>Quản lý nhà cung cấp</h2><p>Chỉ xóa được nhà cung cấp khi chưa có phiếu nhập liên kết (kể cả phiếu đang chờ).</p></div>
+      <button class="button button--primary" id="sup-add" type="button">+ Thêm nhà cung cấp</button>
+    </div>
+    <div class="data-editor" id="sup-editor" hidden>
+      <h3 id="sup-editor-title">Thêm nhà cung cấp</h3>
+      <form id="sup-form" novalidate>
+        <input type="hidden" id="sup-id" />
+        <input type="hidden" id="sup-rv" />
+        <div class="editor-grid">
+          <label>Mã NCC *<input id="sup-code" maxlength="50" required placeholder="VD: NCC004" /></label>
+          <label>Tên nhà cung cấp *<input id="sup-name" maxlength="255" required /></label>
+          <label>Số điện thoại<input id="sup-phone" maxlength="20" placeholder="Tùy chọn" /></label>
+          <label>Email<input id="sup-email" maxlength="254" placeholder="Tùy chọn" /></label>
+        </div>
+        <div class="form-alert" id="sup-form-err" hidden></div>
+        <div class="editor-actions">
+          <button class="button button--primary" type="submit" id="sup-save">Lưu</button>
+          <button class="button button--ghost" type="button" id="sup-cancel">Hủy</button>
+        </div>
+      </form>
+    </div>
+    <form class="data-filter" id="sup-filter">
+      <input id="sup-q" placeholder="Tìm theo mã hoặc tên nhà cung cấp…" />
+      <select id="sup-status">
+        <option value="">Tất cả trạng thái</option>
+        <option value="ACTIVE">Đang hợp tác</option>
+        <option value="INACTIVE">Ngừng hợp tác</option>
+      </select>
+      <button class="button button--ghost" type="submit">Lọc</button>
+      <button class="button button--ghost" type="button" id="sup-reset">Tất cả</button>
+    </form>
+    <div class="form-alert" id="sup-list-err" hidden></div>
+    <div class="notice-box notice-box--info" id="sup-notice" hidden></div>
+    <div class="data-panel"><div id="sup-table-wrap"></div></div>
+  `, { active: 'Nhà cung cấp', eyebrow: 'Quản trị Nhà cung cấp' });
+
+  let currentPage = 0;
+  let editorOpId = newOperationId();
+  let lastRows = [];
+  const editor = root.querySelector('#sup-editor');
+  const formErr = root.querySelector('#sup-form-err');
+  const listErr = root.querySelector('#sup-list-err');
+  const notice = root.querySelector('#sup-notice');
+  const tableWrap = root.querySelector('#sup-table-wrap');
+
+  const openEditor = (row = null) => {
+    editorOpId = newOperationId();
+    formErr.hidden = true;
+    root.querySelector('#sup-editor-title').textContent = row ? `Cập nhật NCC ${row.code}` : 'Thêm nhà cung cấp';
+    root.querySelector('#sup-id').value = row ? String(row.id) : '';
+    root.querySelector('#sup-rv').value = row ? String(row.rowVersion ?? 0) : '';
+    root.querySelector('#sup-code').value = row ? row.code : '';
+    root.querySelector('#sup-name').value = row ? row.name : '';
+    root.querySelector('#sup-phone').value = row?.phone || '';
+    root.querySelector('#sup-email').value = row?.email || '';
+    editor.hidden = false;
   };
-  const open = (item = null) => { form.hidden = false; ['id', 'supplierCode', 'supplierName', 'phone', 'email', 'address'].forEach((name) => { form.elements[name].value = item?.[name] || ''; }); form.elements.status.value = item?.status || 'ACTIVE'; form.elements.supplierCode.focus(); };
-  root.querySelector('#new-supplier').addEventListener('click', () => open());
-  root.addEventListener('click', (event) => { const edit = event.target.closest('[data-supplier-edit]'); if (edit) open(records.find((item) => item.id === Number(edit.dataset.supplierEdit))); if (event.target.closest('[data-cancel]')) form.hidden = true; });
-  filter.addEventListener('submit', (event) => { event.preventDefault(); load(); });
-  form.addEventListener('submit', async (event) => { event.preventDefault(); clearError(root); try { await saveSupplier(form.elements.id.value || null, { supplierCode: form.elements.supplierCode.value, supplierName: form.elements.supplierName.value, phone: form.elements.phone.value, email: form.elements.email.value, address: form.elements.address.value, status: form.elements.status.value }); form.hidden = true; await load(); } catch (error) { showError(root, error); } });
-  await load();
+
+  async function load(page = 0) {
+    currentPage = page;
+    listErr.hidden = true;
+    tableWrap.innerHTML = '<div class="empty-state">Đang tải danh sách nhà cung cấp…</div>';
+    try {
+      const res = await listSuppliers({
+        query: root.querySelector('#sup-q').value.trim(),
+        status: root.querySelector('#sup-status').value,
+        page,
+        size: 20,
+      });
+      lastRows = res.content || [];
+      if (!lastRows.length) {
+        tableWrap.innerHTML = '<div class="empty-state">Không tìm thấy nhà cung cấp nào.</div>';
+        return;
+      }
+      tableWrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Mã</th><th>Tên nhà cung cấp</th><th>Điện thoại</th><th>Email</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+          <tbody>
+            ${lastRows.map((s) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(s.code)}</span></td>
+                <td><strong>${escapeHtml(s.name)}</strong></td>
+                <td>${escapeHtml(s.phone || '—')}</td>
+                <td>${escapeHtml(s.email || '—')}</td>
+                <td><span class="data-status ${s.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}">${s.status === 'ACTIVE' ? 'Hoạt động' : 'Ngừng hợp tác'}</span></td>
+                <td>
+                  <div class="table-actions">
+                    <button type="button" class="table-action" data-edit="${s.id}">Sửa</button>
+                    <button type="button" class="table-action" data-toggle="${s.id}">${s.status === 'ACTIVE' ? 'Ngừng' : 'Kích hoạt'}</button>
+                    <button type="button" class="table-action table-action--danger" data-del="${s.id}">Xóa</button>
+                  </div>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'sup')}`;
+
+      bindPagination(tableWrap, (p) => load(p));
+      tableWrap.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.edit));
+        if (row) openEditor(row);
+      }));
+      tableWrap.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.toggle));
+        if (!row) return;
+        const nextStatus = row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+        if (!confirm(`Xác nhận ${nextStatus === 'INACTIVE' ? 'ngừng hợp tác' : 'kích hoạt lại'} nhà cung cấp "${row.name}"?`)) return;
+        try {
+          await updateSupplierStatus(row.id, { status: nextStatus, rowVersion: row.rowVersion }, newOperationId());
+          notice.textContent = 'Cập nhật trạng thái nhà cung cấp thành công.';
+          notice.hidden = false;
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+        }
+      }));
+      tableWrap.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.del));
+        if (!row) return;
+        if (!confirm(`Xác nhận xóa vĩnh viễn nhà cung cấp "${row.name}"?`)) return;
+        try {
+          await deleteSupplier(row.id, row.rowVersion, newOperationId());
+          notice.textContent = 'Đã xóa nhà cung cấp.';
+          notice.hidden = false;
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+          if (err.errorCode === 'SUPPLIER_HAS_RECEIPTS' && row.status === 'ACTIVE'
+            && confirm(`${err.message}\n\nBạn có muốn chuyển "${row.name}" sang Ngừng hợp tác ngay bây giờ không?`)) {
+            try {
+              await updateSupplierStatus(row.id, { status: 'INACTIVE', rowVersion: row.rowVersion }, newOperationId());
+              notice.textContent = `Đã chuyển "${row.name}" sang Ngừng hợp tác.`;
+              notice.hidden = false;
+              listErr.hidden = true;
+              await load(currentPage);
+            } catch (e2) {
+              showErr(listErr, e2);
+            }
+          }
+        }
+      }));
+    } catch (err) {
+      tableWrap.innerHTML = '';
+      showErr(listErr, err);
+    }
+  }
+
+  root.querySelector('#sup-add').addEventListener('click', () => openEditor(null));
+  root.querySelector('#sup-cancel').addEventListener('click', () => { editor.hidden = true; });
+  root.querySelector('#sup-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+  root.querySelector('#sup-reset').addEventListener('click', () => {
+    root.querySelector('#sup-q').value = '';
+    root.querySelector('#sup-status').value = '';
+    load(0);
+  });
+
+  root.querySelector('#sup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formErr.hidden = true;
+    const id = root.querySelector('#sup-id').value;
+    const rv = root.querySelector('#sup-rv').value;
+    const payload = {
+      code: root.querySelector('#sup-code').value.trim(),
+      name: root.querySelector('#sup-name').value.trim(),
+      phone: root.querySelector('#sup-phone').value.trim() || null,
+      email: root.querySelector('#sup-email').value.trim() || null,
+      rowVersion: id ? Number(rv) : null,
+    };
+    const saveBtn = root.querySelector('#sup-save');
+    saveBtn.disabled = true;
+    try {
+      await saveSupplier(id || null, payload, editorOpId);
+      editor.hidden = true;
+      notice.textContent = id ? 'Cập nhật nhà cung cấp thành công.' : 'Thêm nhà cung cấp thành công.';
+      notice.hidden = false;
+      await load(id ? currentPage : 0);
+    } catch (err) {
+      if (err.status === 400 || err.status === 409) editorOpId = newOperationId();
+      showErr(formErr, err);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  await load(0);
 }
 
+// ── 4. Tồn kho Quản lý (chỉ đọc) ──
 export async function renderInventoryPage(root, auth) {
-  renderShell(root, auth, pageLayout('Tồn kho hiện tại', 'Dữ liệu đọc trực tiếp từ products.stock_quantity; trang này không điều chỉnh tồn.', `
-    <form class="data-filter" id="inventory-filter"><input name="query" placeholder="Tìm theo mã hoặc tên sản phẩm"><select name="status"><option value="">Tất cả trạng thái</option><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select><button class="button button--ghost">Tìm kiếm</button></form>
-    <div class="data-panel"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Danh mục</th><th>Tồn hiện tại</th><th>Trạng thái</th></tr></thead><tbody id="inventory-rows"></tbody></table></div><p class="data-count" id="inventory-count"></p></div>
-  `), { active: 'Tồn kho' });
-  const filter = root.querySelector('#inventory-filter');
-  const load = async () => { clearError(root); try { const data = await listInventory({ query: filter.elements.query.value, status: filter.elements.status.value, size: 100 }); root.querySelector('#inventory-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} sản phẩm`; root.querySelector('#inventory-rows').innerHTML = data.content.length ? data.content.map((item) => `<tr><td><strong>${esc(item.productCode)}</strong></td><td>${renderProductMedia(item.imageUrl, item.productName)}</td><td>${esc(item.categoryName)}</td><td><strong>${item.stockQuantity.toLocaleString('vi-VN')}</strong></td><td>${statusBadge(item.status)}</td></tr>`).join('') : '<tr><td class="empty-cell" colspan="5">Không có sản phẩm phù hợp.</td></tr>'; } catch (error) { showError(root, error); } };
-  filter.addEventListener('submit', (event) => { event.preventDefault(); load(); }); await load();
+  renderShell(root, auth, `
+    <div class="admin-page__heading">
+      <div><h2>Theo dõi tồn kho hiện tại (chỉ đọc)</h2><p>Quản lý xem tồn kho và cảnh báo để phối hợp nhập hàng hoặc yêu cầu Nhân viên kho kiểm kê.</p></div>
+      <span class="mono-code" id="inv-time">—</span>
+    </div>
+    <form class="data-filter" id="inv-filter">
+      <input id="inv-q" placeholder="Tìm theo mã hoặc tên sản phẩm…" />
+      <select id="inv-alert">
+        <option value="">Tất cả mức cảnh báo</option>
+        <option value="OUT_OF_STOCK">Hết hàng (= 0)</option>
+        <option value="LOW_STOCK">Sắp hết (1–10)</option>
+        <option value="NORMAL">Bình thường (&gt; 10)</option>
+        <option value="ANOMALY">Bất thường (&lt; 0)</option>
+      </select>
+      <select id="inv-status">
+        <option value="">Tất cả trạng thái SP</option>
+        <option value="ACTIVE">Đang kinh doanh</option>
+        <option value="INACTIVE">Ngừng kinh doanh</option>
+      </select>
+      <button class="button button--ghost" type="submit">Lọc</button>
+    </form>
+    <div class="form-alert" id="inv-err" hidden></div>
+    <div class="data-panel"><div id="inv-table-wrap"></div></div>
+  `, { active: 'Tồn kho', eyebrow: 'Theo dõi Tồn kho' });
+
+  const errBox = root.querySelector('#inv-err');
+  const wrap = root.querySelector('#inv-table-wrap');
+  const timeEl = root.querySelector('#inv-time');
+
+  async function load(page = 0) {
+    errBox.hidden = true;
+    wrap.innerHTML = '<div class="empty-state">Đang tải tồn kho…</div>';
+    try {
+      const res = await listInventory({
+        query: root.querySelector('#inv-q').value.trim(),
+        alertLevel: root.querySelector('#inv-alert').value,
+        status: root.querySelector('#inv-status').value,
+        page,
+        size: 20,
+      });
+      timeEl.textContent = `Truy xuất lúc: ${formatDateTime(new Date().toISOString())}`;
+      const rows = res.content || [];
+      if (!rows.length) {
+        wrap.innerHTML = '<div class="empty-state">Không có sản phẩm nào phù hợp điều kiện lọc.</div>';
+        return;
+      }
+      wrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Mã</th><th>Sản phẩm</th><th>Danh mục</th><th>ĐVT</th><th>Tồn hiện tại</th><th>Mốc biến động</th><th>Trạng thái SP</th><th>Cảnh báo</th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(r.code)}</span></td>
+                <td>${renderProductMedia(r.imagePath, r.name, '', 'sm')}</td>
+                <td>${escapeHtml(r.categoryName)}</td>
+                <td>${escapeHtml(r.unit)}</td>
+                <td><strong>${r.stockQuantity}</strong></td>
+                <td>v${r.stockVersion}</td>
+                <td><span class="data-status ${r.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}">${r.status === 'ACTIVE' ? 'Kinh doanh' : 'Ngừng bán'}</span></td>
+                <td>${stockAlertBadge(r.stockQuantity, r.alertLevel)}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'inv')}`;
+      bindPagination(wrap, (p) => load(p));
+    } catch (err) {
+      wrap.innerHTML = '';
+      showErr(errBox, err);
+    }
+  }
+
+  root.querySelector('#inv-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+  await load(0);
 }
 
+// ── 5. Tra cứu hóa đơn Quản lý (UC-DC06) ──
 export async function renderInvoicePage(root, auth) {
-  renderShell(root, auth, pageLayout('Tra cứu hóa đơn', 'Tìm theo mã hoặc khoảng ngày và xem chi tiết từ đơn hàng.', `
-    <form class="data-filter data-filter--dates" id="invoice-filter"><input name="code" placeholder="Mã hóa đơn"><label>Từ ngày<input name="fromDate" type="date"></label><label>Đến ngày<input name="toDate" type="date"></label><button class="button button--ghost">Tra cứu</button></form>
-    <div class="data-panel"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã hóa đơn</th><th>Ngày lập</th><th>Mã đơn</th><th>Tổng tiền</th><th>Thanh toán</th><th>Trạng thái</th><th></th></tr></thead><tbody id="invoice-rows"></tbody></table></div><p class="data-count" id="invoice-count"></p></div>
-    <section class="invoice-detail" id="invoice-detail" hidden></section>
-  `), { active: 'Hóa đơn' });
-  const filter = root.querySelector('#invoice-filter');
-  const load = async () => { clearError(root); try { const data = await listInvoices({ code: filter.elements.code.value, fromDate: filter.elements.fromDate.value, toDate: filter.elements.toDate.value, size: 100 }); root.querySelector('#invoice-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} hóa đơn`; root.querySelector('#invoice-rows').innerHTML = data.content.length ? data.content.map((item) => `<tr><td><strong>${esc(item.invoiceCode)}</strong></td><td>${dateTime(item.invoiceDate)}</td><td>${esc(item.orderCode)}</td><td>${money(item.totalAmount)}</td><td>${esc(item.paymentMethod || '—')}</td><td>${esc(item.status)}</td><td><button class="table-action" data-invoice-detail="${item.id}">Chi tiết</button></td></tr>`).join('') : '<tr><td class="empty-cell" colspan="7">Không có hóa đơn phù hợp.</td></tr>'; } catch (error) { showError(root, error); } };
-  filter.addEventListener('submit', (event) => { event.preventDefault(); load(); });
-  root.addEventListener('click', async (event) => { const button = event.target.closest('[data-invoice-detail]'); if (!button) return; clearError(root); try { const item = await getInvoiceDetail(button.dataset.invoiceDetail); const detail = root.querySelector('#invoice-detail'); detail.hidden = false; detail.innerHTML = `<div class="invoice-detail__heading"><div><p class="eyebrow">Chi tiết hóa đơn</p><h3>${esc(item.invoiceCode)}</h3></div><strong>${money(item.totalAmount)}</strong></div><dl class="invoice-meta"><div><dt>Đơn hàng</dt><dd>${esc(item.orderCode)}</dd></div><div><dt>Khách hàng</dt><dd>${esc(item.customerName)}</dd></div><div><dt>Nhân viên</dt><dd>${esc(item.createdBy)}</dd></div><div><dt>Ngày lập</dt><dd>${dateTime(item.invoiceDate)}</dd></div></dl><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead><tbody>${item.lines.map((line) => `<tr><td>${esc(line.productCode)}</td><td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td><td>${line.quantity}</td><td>${money(line.unitPrice)}</td><td>${money(line.lineTotal)}</td></tr>`).join('')}</tbody></table></div>`; detail.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (error) { showError(root, error); } });
-  await load();
+  renderShell(root, auth, `
+    <div class="admin-page__heading">
+      <div><h2>Tra cứu hóa đơn (chỉ đọc)</h2><p>Hiển thị các hóa đơn đã hoàn tất theo giờ Việt Nam. Giá bán trên hóa đơn là đơn giá lịch sử.</p></div>
+    </div>
+    <form class="data-filter data-filter--dates" id="ad-inv-filter" style="grid-template-columns:1fr 160px 160px auto auto">
+      <input id="ad-inv-code" placeholder="Nhập mã hóa đơn (INV-...) hoặc mã đơn (ORD-...)…" />
+      <input id="ad-inv-from" type="date" title="Từ ngày" />
+      <input id="ad-inv-to" type="date" title="Đến ngày" />
+      <button class="button button--ghost" type="submit">Tra cứu</button>
+      <button class="button button--ghost" type="button" id="ad-inv-reset">Tất cả</button>
+    </form>
+    <div class="form-alert" id="ad-inv-err" hidden></div>
+    <div class="invoice-detail" id="ad-inv-detail" hidden></div>
+    <div class="data-panel"><div id="ad-inv-wrap"></div></div>
+  `, { active: 'Hóa đơn', eyebrow: 'Chứng từ Bán hàng' });
+
+  const errBox = root.querySelector('#ad-inv-err');
+  const detailBox = root.querySelector('#ad-inv-detail');
+  const wrap = root.querySelector('#ad-inv-wrap');
+
+  async function openDetail(id) {
+    errBox.hidden = true;
+    try {
+      const d = await getInvoiceDetail(id);
+      detailBox.hidden = false;
+      detailBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+          <h3 style="margin:0">Chi tiết hóa đơn ${escapeHtml(d.invoiceCode)}</h3>
+          <button type="button" class="button button--ghost button--sm" id="ad-inv-close">Đóng</button>
+        </div>
+        <div class="invoice-meta" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px">
+          <div><small>Mã đơn hàng</small><br/><strong>${escapeHtml(d.orderCode)}</strong></div>
+          <div><small>Thời gian lập (VN)</small><br/><strong>${formatDateTime(d.issuedAt)}</strong></div>
+          <div><small>Nhân viên lập</small><br/><strong>${escapeHtml(d.sellerName)}</strong></div>
+          <div><small>Khách hàng</small><br/><strong>${escapeHtml(d.customerName)}${d.customerPhone ? ` (${escapeHtml(d.customerPhone)})` : ''}</strong></div>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Mã SP</th><th>Tên sản phẩm (lịch sử)</th><th>ĐVT</th><th>SL</th><th>Đơn giá lịch sử</th><th>Thành tiền</th></tr></thead>
+          <tbody>
+            ${(d.items || []).map((it) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(it.productCode)}</span></td>
+                <td>${escapeHtml(it.productName)}</td>
+                <td>${escapeHtml(it.unit)}</td>
+                <td>${it.quantity}</td>
+                <td>${formatCurrency(it.unitPrice)}</td>
+                <td><strong>${formatCurrency(it.lineTotal)}</strong></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0">
+          <span>Phương thức: <strong>${paymentMethodLabel(d.paymentMethod)}</strong> · Trạng thái: <span class="badge badge--ok">${escapeHtml(d.status)}</span></span>
+          <span style="font-size:1.1rem">Tổng thanh toán: <strong>${formatCurrency(d.totalAmount)}</strong></span>
+        </div>`;
+      detailBox.querySelector('#ad-inv-close').addEventListener('click', () => { detailBox.hidden = true; });
+    } catch (err) {
+      showErr(errBox, err);
+    }
+  }
+
+  async function load(page = 0) {
+    errBox.hidden = true;
+    wrap.innerHTML = '<div class="empty-state">Đang tải danh sách hóa đơn…</div>';
+    try {
+      const res = await listInvoices({
+        code: root.querySelector('#ad-inv-code').value.trim(),
+        fromDate: root.querySelector('#ad-inv-from').value,
+        toDate: root.querySelector('#ad-inv-to').value,
+        page,
+        size: 20,
+      });
+      const rows = res.content || [];
+      if (!rows.length) {
+        wrap.innerHTML = '<div class="empty-state">Không tìm thấy hóa đơn hoàn tất nào trong phạm vi lọc.</div>';
+        return;
+      }
+      wrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Mã hóa đơn</th><th>Ngày lập (VN)</th><th>Mã đơn hàng</th><th>Khách hàng</th><th>Tổng tiền</th><th>Thanh toán</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(r.invoiceCode)}</span></td>
+                <td>${formatDateTime(r.issuedAt)}</td>
+                <td><span class="mono-code">${escapeHtml(r.orderCode)}</span></td>
+                <td>${escapeHtml(r.customerName)}</td>
+                <td><strong>${formatCurrency(r.totalAmount)}</strong></td>
+                <td>${paymentMethodLabel(r.paymentMethod)}</td>
+                <td><span class="badge badge--ok">${escapeHtml(r.status)}</span></td>
+                <td><button type="button" class="table-action" data-detail="${r.id}">Chi tiết</button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'adinv')}`;
+      bindPagination(wrap, (p) => load(p));
+      wrap.querySelectorAll('[data-detail]').forEach((b) => b.addEventListener('click', () => openDetail(Number(b.dataset.detail))));
+    } catch (err) {
+      wrap.innerHTML = '';
+      showErr(errBox, err);
+    }
+  }
+
+  root.querySelector('#ad-inv-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+  root.querySelector('#ad-inv-reset').addEventListener('click', () => {
+    root.querySelector('#ad-inv-code').value = '';
+    root.querySelector('#ad-inv-from').value = '';
+    root.querySelector('#ad-inv-to').value = '';
+    detailBox.hidden = true;
+    load(0);
+  });
+  await load(0);
 }

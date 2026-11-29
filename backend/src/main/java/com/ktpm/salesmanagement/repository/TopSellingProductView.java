@@ -4,6 +4,7 @@ public interface TopSellingProductView {
     Long getProductId();
     String getProductCode();
     String getProductName();
-    String getImageUrl();
+    String getUnit();
+    String getImagePath();
     Long getTotalQuantity();
 }

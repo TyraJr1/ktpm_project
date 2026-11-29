@@ -33,17 +33,33 @@ public class JwtService {
         this.clock = clock;
     }
 
-    public String generateToken(CustomUserPrincipal principal) {
+    public long getExpirationMillis() {
+        return expirationMillis;
+    }
+
+    public Instant nowInstant() {
+        return clock.instant();
+    }
+
+    public String generateToken(CustomUserPrincipal principal, String sessionId, Instant expiresAt) {
         Instant issuedAt = clock.instant();
         return Jwts.builder()
                 .subject(principal.getUserId().toString())
+                .claim("sid", sessionId)
                 .claim("userId", principal.getUserId())
                 .claim("username", principal.getUsername())
                 .claim("role", principal.getRole().name())
+                .claim("ver", principal.getAuthVersion())
+                .claim("mcp", principal.isMustChangePassword())
                 .issuedAt(Date.from(issuedAt))
-                .expiration(Date.from(issuedAt.plusMillis(expirationMillis)))
+                .expiration(Date.from(expiresAt))
                 .signWith(signingKey)
                 .compact();
+    }
+
+    public String generateToken(CustomUserPrincipal principal) {
+        Instant issuedAt = clock.instant();
+        return generateToken(principal, principal.getSessionId(), issuedAt.plusMillis(expirationMillis));
     }
 
     public Claims parseAndValidate(String token) throws JwtException {

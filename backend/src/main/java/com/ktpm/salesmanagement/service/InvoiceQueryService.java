@@ -7,7 +7,16 @@ import java.time.LocalDate;
 import org.springframework.data.domain.Pageable;
 
 public interface InvoiceQueryService {
-    PageResponse<InvoiceSummaryResponse> search(String code, LocalDate fromDate, LocalDate toDate,
-                                                Pageable pageable);
+    PageResponse<InvoiceSummaryResponse> search(
+            String invoiceCode,
+            String orderCode,
+            String query,
+            Long customerId,
+            String paymentMethod,
+            LocalDate fromDate,
+            LocalDate toDate,
+            Pageable pageable
+    );
+
     InvoiceDetailResponse getDetail(Long id);
 }

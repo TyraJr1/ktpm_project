@@ -1,224 +1,192 @@
-import {
-  ApiError,
-  getCustomerPurchaseHistory,
-  listCustomers,
-  saveCustomer,
-} from '../api/client.js';
+import { getCustomerPurchaseHistory, listCustomers, saveCustomer } from '../api/client.js';
 import { renderSalesShell } from '../components/SalesShell.js';
-import { escapeHtml, formatCurrency, formatDateTime } from '../utils/format.js';
-import { renderProductMedia } from '../utils/productImage.js';
-
-function paymentLabel(method) {
-  const map = { CASH: 'Tiền mặt', TRANSFER: 'Chuyển khoản', CARD: 'Thẻ' };
-  return map[method] || method || 'Tiền mặt';
-}
+import {
+  bindPagination, escapeHtml, formatCurrency, formatDateTime,
+  newOperationId, paymentMethodLabel, renderPaginationHtml,
+} from '../utils/format.js';
 
 export async function renderCustomerPage(root, auth) {
   renderSalesShell(root, auth, `
-    <section class="admin-page">
-      <header class="admin-page__heading">
-        <div>
-          <h2>Quản lý khách hàng & Lịch sử mua hàng</h2>
-          <p>Thêm mới, cập nhật thông tin liên hệ, tìm kiếm khách hàng và xem lịch sử đơn mua (FR-CUS-01..04).</p>
-        </div>
-        <button class="button button--primary" type="button" id="new-customer-btn">Thêm khách hàng</button>
-      </header>
+    <div class="admin-page__heading">
+      <div><h2>Quản lý hồ sơ khách hàng</h2><p>Số điện thoại nếu cung cấp là duy nhất sau chuẩn hóa; không hỗ trợ xóa hồ sơ khách hàng để bảo toàn lịch sử.</p></div>
+      <button type="button" class="button button--primary" id="cus-add">+ Thêm khách hàng</button>
+    </div>
 
-      <div class="form-alert" id="customer-error" role="alert" hidden></div>
-
-      <form class="data-editor" id="customer-form" hidden>
-        <input type="hidden" name="id">
+    <div class="data-editor" id="cus-editor" hidden>
+      <h3 id="cus-editor-title">Thêm khách hàng</h3>
+      <form id="cus-form" novalidate>
+        <input type="hidden" id="cus-id" />
+        <input type="hidden" id="cus-rv" />
         <div class="editor-grid">
-          <label>Họ và tên khách hàng *<input name="customerName" maxlength="150" required placeholder="Nguyễn Văn An"></label>
-          <label>Số điện thoại<input name="phone" maxlength="20" placeholder="0901234567"></label>
-          <label>Email<input name="email" type="email" maxlength="150" placeholder="khachhang@email.com"></label>
-          <label>Địa chỉ<input name="address" maxlength="255" placeholder="Số nhà, đường, quận/huyện..."></label>
+          <label>Họ tên khách hàng *<input id="cus-name" maxlength="150" required /></label>
+          <label>Số điện thoại (duy nhất nếu có)<input id="cus-phone" maxlength="20" placeholder="Tùy chọn" /></label>
+          <label>Thư điện tử (Email)<input id="cus-email" maxlength="254" placeholder="Tùy chọn" /></label>
         </div>
+        <div class="form-alert" id="cus-form-err" hidden></div>
         <div class="editor-actions">
-          <button class="button button--ghost" type="button" data-cancel-customer>Hủy</button>
-          <button class="button button--primary" type="submit">Lưu thông tin</button>
+          <button type="submit" class="button button--primary" id="cus-save">Lưu hồ sơ</button>
+          <button type="button" class="button button--ghost" id="cus-cancel">Hủy</button>
         </div>
       </form>
+    </div>
 
-      <form class="data-filter" id="customer-filter">
-        <input name="query" placeholder="Tìm theo họ tên, số điện thoại hoặc email...">
-        <button class="button button--ghost" type="submit">Tìm kiếm</button>
-        <button class="button button--ghost" type="button" id="customer-filter-reset">Tất cả</button>
-      </form>
+    <form class="data-filter" id="cus-filter" style="grid-template-columns:1fr auto auto">
+      <input id="cus-q" placeholder="Tìm theo họ tên hoặc số điện thoại…" />
+      <button type="submit" class="button button--ghost">Tìm kiếm</button>
+      <button type="button" class="button button--ghost" id="cus-reset">Tất cả</button>
+    </form>
 
-      <div class="data-panel">
-        <div class="data-table-wrap">
+    <div class="form-alert" id="cus-err" role="alert" hidden></div>
+    <div class="notice-box notice-box--info" id="cus-notice" hidden></div>
+    <div class="invoice-detail" id="cus-history-box" hidden style="margin-bottom:18px"></div>
+    <div class="data-panel"><div id="cus-table-wrap"></div></div>
+  `, { active: 'Khách hàng', eyebrow: 'Nhân Viên Bán Hàng' });
+
+  let currentPage = 0;
+  let editorOpId = newOperationId();
+  let lastRows = [];
+
+  const editor = root.querySelector('#cus-editor');
+  const formErr = root.querySelector('#cus-form-err');
+  const errBox = root.querySelector('#cus-err');
+  const noticeBox = root.querySelector('#cus-notice');
+  const historyBox = root.querySelector('#cus-history-box');
+  const wrap = root.querySelector('#cus-table-wrap');
+
+  const openEditor = (row = null) => {
+    editorOpId = newOperationId();
+    formErr.hidden = true;
+    root.querySelector('#cus-editor-title').textContent = row ? `Cập nhật khách hàng #${row.id}` : 'Thêm khách hàng mới';
+    root.querySelector('#cus-id').value = row ? String(row.id) : '';
+    root.querySelector('#cus-rv').value = row ? String(row.rowVersion ?? 0) : '';
+    root.querySelector('#cus-name').value = row ? row.fullName : '';
+    root.querySelector('#cus-phone').value = row?.phone || '';
+    root.querySelector('#cus-email').value = row?.email || '';
+    editor.hidden = false;
+  };
+
+  async function openHistory(row, histPage = 0) {
+    errBox.hidden = true;
+    historyBox.hidden = false;
+    historyBox.innerHTML = '<div class="empty-state">Đang tải lịch sử mua hàng…</div>';
+    try {
+      const res = await getCustomerPurchaseHistory(row.id, { page: histPage, size: 20 });
+      const items = res.content || [];
+      historyBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h3 style="margin:0">Lịch sử mua hàng: ${escapeHtml(row.fullName)} (#${row.id})</h3>
+          <button type="button" class="button button--ghost button--sm" id="cus-hist-close">Đóng</button>
+        </div>
+        ${!items.length ? '<div class="empty-state">Khách hàng chưa có giao dịch mua hàng hoàn tất nào.</div>' : `
           <table class="data-table">
-            <thead>
-              <tr>
-                <th>Mã KH</th>
-                <th>Họ tên khách hàng</th>
-                <th>Số điện thoại</th>
-                <th>Email</th>
-                <th>Địa chỉ</th>
-                <th>Ngày tạo</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="customer-rows">
-              <tr><td class="empty-cell" colspan="7">Đang tải danh sách khách hàng...</td></tr>
+            <thead><tr><th>Mã đơn</th><th>Mã hóa đơn</th><th>Ngày mua (VN)</th><th>Chi tiết sản phẩm (giá lịch sử)</th><th>Thanh toán</th><th>Tổng tiền</th></tr></thead>
+            <tbody>
+              ${items.map((h) => `
+                <tr>
+                  <td><span class="mono-code">${escapeHtml(h.orderCode)}</span></td>
+                  <td><span class="mono-code">${escapeHtml(h.invoiceCode || '—')}</span></td>
+                  <td>${formatDateTime(h.createdAt)}</td>
+                  <td><small>${(h.items || []).map((li) => `${escapeHtml(li.productName)} × ${li.quantity} (${formatCurrency(li.unitPrice)})`).join('<br/>')}</small></td>
+                  <td>${paymentMethodLabel(h.paymentMethod)}</td>
+                  <td><strong>${formatCurrency(h.totalAmount)}</strong></td>
+                </tr>`).join('')}
             </tbody>
           </table>
-        </div>
-        <p class="data-count" id="customer-count"></p>
-      </div>
+          ${renderPaginationHtml(res, 'cushist')}`}`;
+      historyBox.querySelector('#cus-hist-close').addEventListener('click', () => { historyBox.hidden = true; });
+      bindPagination(historyBox, (p) => openHistory(row, p));
+    } catch (e) {
+      historyBox.innerHTML = '';
+      errBox.textContent = e.message;
+      errBox.hidden = false;
+    }
+  }
 
-      <section class="invoice-detail" id="customer-history-panel" hidden></section>
-    </section>
-  `, { active: 'Khách hàng' });
-
-  const form = root.querySelector('#customer-form');
-  const filter = root.querySelector('#customer-filter');
-  const alertEl = root.querySelector('#customer-error');
-  const historyPanel = root.querySelector('#customer-history-panel');
-  let records = [];
-
-  const showError = (error) => {
-    alertEl.textContent = error instanceof ApiError ? error.message : 'Không thể xử lý yêu cầu.';
-    alertEl.hidden = false;
-  };
-
-  const clearError = () => {
-    alertEl.hidden = true;
-  };
-
-  const load = async () => {
-    clearError();
+  async function load(page = 0) {
+    currentPage = page;
+    errBox.hidden = true;
+    wrap.innerHTML = '<div class="empty-state">Đang tải hồ sơ khách hàng…</div>';
     try {
-      const data = await listCustomers({ query: filter.elements.query.value, size: 100 });
-      records = data.content || [];
-      root.querySelector('#customer-count').textContent = `${(data.totalElements ?? records.length).toLocaleString('vi-VN')} khách hàng`;
-      root.querySelector('#customer-rows').innerHTML = records.length ? records.map((item) => `
-        <tr>
-          <td><strong>#${item.id}</strong></td>
-          <td><strong>${escapeHtml(item.customerName)}</strong></td>
-          <td>${escapeHtml(item.phone || '—')}</td>
-          <td>${escapeHtml(item.email || '—')}</td>
-          <td>${escapeHtml(item.address || '—')}</td>
-          <td>${formatDateTime(item.createdAt)}</td>
-          <td>
-            <div style="display:flex;gap:8px;">
-              <button class="table-action" type="button" data-customer-edit="${item.id}">Sửa</button>
-              <button class="table-action" type="button" data-customer-history="${item.id}">Lịch sử mua</button>
-            </div>
-          </td>
-        </tr>
-      `).join('') : '<tr><td class="empty-cell" colspan="7">Không có khách hàng phù hợp.</td></tr>';
-    } catch (error) {
-      showError(error);
-    }
-  };
-
-  const openEditor = (item = null) => {
-    form.hidden = false;
-    form.elements.id.value = item?.id || '';
-    form.elements.customerName.value = item?.customerName || '';
-    form.elements.phone.value = item?.phone || '';
-    form.elements.email.value = item?.email || '';
-    form.elements.address.value = item?.address || '';
-    form.elements.customerName.focus();
-  };
-
-  const openHistory = async (customerId) => {
-    clearError();
-    const customer = records.find((c) => c.id === customerId);
-    try {
-      const orders = await getCustomerPurchaseHistory(customerId);
-      historyPanel.hidden = false;
-      historyPanel.innerHTML = `
-        <div class="invoice-detail__heading">
-          <div>
-            <p class="eyebrow">Lịch sử mua hàng của khách hàng (FR-CUS-04)</p>
-            <h3>${escapeHtml(customer ? customer.customerName : `Khách hàng #${customerId}`)}${customer?.phone ? ` — ${escapeHtml(customer.phone)}` : ''}</h3>
-          </div>
-          <strong>${orders.length} đơn mua hàng</strong>
-        </div>
-        ${!orders.length ? '<p class="empty-cell">Khách hàng này chưa có giao dịch mua hàng nào.</p>' : orders.map((order) => `
-          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:14px;">
-            <dl class="invoice-meta" style="margin-bottom:10px;">
-              <div><dt>Mã đơn hàng</dt><dd><strong>${escapeHtml(order.orderCode)}</strong></dd></div>
-              <div><dt>Mã hóa đơn</dt><dd><strong>${escapeHtml(order.invoiceCode || '—')}</strong></dd></div>
-              <div><dt>Ngày mua</dt><dd>${formatDateTime(order.orderDate)}</dd></div>
-              <div><dt>Thanh toán</dt><dd>${escapeHtml(paymentLabel(order.paymentMethod))}</dd></div>
-              <div><dt>Thu ngân</dt><dd>${escapeHtml(order.createdBy || '—')}</dd></div>
-              <div><dt>Tổng tiền</dt><dd><strong>${formatCurrency(order.totalAmount)}</strong></dd></div>
-            </dl>
-            <div class="data-table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr><th>Mã SP</th><th>Tên sản phẩm</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr>
-                </thead>
-                <tbody>
-                  ${(order.items || []).map((line) => `
-                    <tr>
-                      <td>${escapeHtml(line.productCode)}</td>
-                      <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
-                      <td>${line.quantity}</td>
-                      <td>${formatCurrency(line.unitPrice)}</td>
-                      <td><strong>${formatCurrency(line.lineTotal)}</strong></td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        `).join('')}
-      `;
-      historyPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } catch (error) {
-      showError(error);
-    }
-  };
-
-  root.querySelector('#new-customer-btn').addEventListener('click', () => openEditor());
-
-  root.addEventListener('click', (event) => {
-    const editBtn = event.target.closest('[data-customer-edit]');
-    if (editBtn) {
-      openEditor(records.find((item) => item.id === Number(editBtn.dataset.customerEdit)));
-      return;
-    }
-    const historyBtn = event.target.closest('[data-customer-history]');
-    if (historyBtn) {
-      openHistory(Number(historyBtn.dataset.customerHistory));
-      return;
-    }
-    if (event.target.closest('[data-cancel-customer]')) {
-      form.hidden = true;
-    }
-  });
-
-  filter.addEventListener('submit', (event) => {
-    event.preventDefault();
-    load();
-  });
-
-  root.querySelector('#customer-filter-reset').addEventListener('click', () => {
-    filter.elements.query.value = '';
-    load();
-  });
-
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    clearError();
-    try {
-      await saveCustomer(form.elements.id.value || null, {
-        customerName: form.elements.customerName.value,
-        phone: form.elements.phone.value,
-        email: form.elements.email.value,
-        address: form.elements.address.value,
+      const res = await listCustomers({
+        query: root.querySelector('#cus-q').value.trim(),
+        page,
+        size: 20,
       });
-      form.hidden = true;
-      await load();
-    } catch (error) {
-      showError(error);
+      lastRows = res.content || [];
+      if (!lastRows.length) {
+        wrap.innerHTML = '<div class="empty-state">Không tìm thấy hồ sơ khách hàng nào.</div>';
+        return;
+      }
+      wrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>ID</th><th>Họ tên</th><th>Điện thoại</th><th>Email</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
+          <tbody>
+            ${lastRows.map((c) => `
+              <tr>
+                <td>#${c.id}</td>
+                <td><strong>${escapeHtml(c.fullName)}</strong></td>
+                <td>${escapeHtml(c.phone || '—')}</td>
+                <td>${escapeHtml(c.email || '—')}</td>
+                <td>${formatDateTime(c.updatedAt)}</td>
+                <td>
+                  <div class="table-actions">
+                    <button type="button" class="table-action" data-edit="${c.id}">Sửa</button>
+                    <button type="button" class="table-action" data-hist="${c.id}">Lịch sử mua</button>
+                  </div>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'cus')}`;
+      bindPagination(wrap, (p) => load(p));
+      wrap.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.edit));
+        if (row) openEditor(row);
+      }));
+      wrap.querySelectorAll('[data-hist]').forEach((b) => b.addEventListener('click', () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.hist));
+        if (row) openHistory(row, 0);
+      }));
+    } catch (e) {
+      wrap.innerHTML = '';
+      errBox.textContent = e.message;
+      errBox.hidden = false;
+    }
+  }
+
+  root.querySelector('#cus-add').addEventListener('click', () => openEditor(null));
+  root.querySelector('#cus-cancel').addEventListener('click', () => { editor.hidden = true; });
+  root.querySelector('#cus-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+  root.querySelector('#cus-reset').addEventListener('click', () => {
+    root.querySelector('#cus-q').value = '';
+    load(0);
+  });
+
+  root.querySelector('#cus-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formErr.hidden = true;
+    const id = root.querySelector('#cus-id').value;
+    const saveBtn = root.querySelector('#cus-save');
+    saveBtn.disabled = true;
+    try {
+      await saveCustomer(id || null, {
+        fullName: root.querySelector('#cus-name').value.trim(),
+        phone: root.querySelector('#cus-phone').value.trim() || null,
+        email: root.querySelector('#cus-email').value.trim() || null,
+        rowVersion: id ? Number(root.querySelector('#cus-rv').value) : null,
+      }, editorOpId);
+      editor.hidden = true;
+      noticeBox.textContent = id ? 'Cập nhật hồ sơ khách hàng thành công.' : 'Thêm khách hàng thành công.';
+      noticeBox.hidden = false;
+      await load(id ? currentPage : 0);
+    } catch (err) {
+      if (err.status === 400 || err.status === 409) editorOpId = newOperationId();
+      formErr.textContent = err.message;
+      formErr.hidden = false;
+    } finally {
+      saveBtn.disabled = false;
     }
   });
 
-  await load();
+  await load(0);
 }

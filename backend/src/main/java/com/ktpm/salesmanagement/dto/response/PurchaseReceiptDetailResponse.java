@@ -1,22 +1,25 @@
 package com.ktpm.salesmanagement.dto.response;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 
 public record PurchaseReceiptDetailResponse(
         Long id,
         String receiptCode,
-        LocalDateTime receiptDate,
         Long supplierId,
         String supplierCode,
         String supplierName,
-        String supplierPhone,
-        String createdBy,
-        BigDecimal totalCost,
         String status,
-        String note,
-        LocalDateTime createdAt,
+        BigDecimal totalAmount,
+        Long createdById,
+        String createdByName,
+        Long confirmedById,
+        String confirmedByName,
+        Long rowVersion,
+        Instant createdAt,
+        Instant updatedAt,
+        Instant confirmedAt,
         List<PurchaseReceiptLineResponse> items
 ) {
 }

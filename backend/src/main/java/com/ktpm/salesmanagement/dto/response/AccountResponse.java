@@ -1,16 +1,18 @@
 package com.ktpm.salesmanagement.dto.response;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 public record AccountResponse(
         Long id,
         String username,
         String fullName,
-        String email,
         String phone,
+        String email,
         String role,
         String status,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        boolean mustChangePassword,
+        Long rowVersion,
+        Instant createdAt,
+        Instant updatedAt
 ) {
 }

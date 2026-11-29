@@ -1,570 +1,384 @@
 import {
-  ApiError,
-  confirmPurchaseReceipt,
-  createPurchaseReceipt,
-  getPurchaseReceiptDetail,
-  listPurchaseReceipts,
-  listWarehouseProducts,
-  listWarehouseSuppliers,
+  confirmPurchaseReceipt, createPurchaseReceipt, getPurchaseReceiptDetail,
+  listPurchaseReceipts, listWarehouseProducts, listWarehouseSuppliers, updatePurchaseReceipt,
 } from '../api/client.js';
 import { renderWarehouseShell } from '../components/WarehouseShell.js';
-import { escapeHtml, formatCurrency, formatDateTime } from '../utils/format.js';
-import { renderProductMedia } from '../utils/productImage.js';
-
-function statusBadge(status) {
-  if (status === 'CONFIRMED') {
-    return '<span class="data-status is-active">CONFIRMED (Đã nhập kho)</span>';
-  }
-  return '<span class="data-status is-inactive">PENDING (Chờ xác nhận)</span>';
-}
+import {
+  bindPagination, escapeHtml, formatCurrency, formatDateTime,
+  newOperationId, renderPaginationHtml,
+} from '../utils/format.js';
 
 export async function renderWarehouseReceiptPage(root, auth) {
   renderWarehouseShell(root, auth, `
-    <section class="admin-page">
-      <header class="admin-page__heading">
-        <div>
-          <h2>Quản lý Phiếu nhập kho & Xác nhận Nhập hàng</h2>
-          
-        </div>
-        <button class="button button--primary" type="button" id="toggle-create-receipt-btn">+ Lập phiếu nhập kho mới</button>
-      </header>
-
-      <div class="form-alert" id="wh-receipt-error" role="alert" hidden></div>
-      <div class="form-alert" id="wh-receipt-success" role="status" hidden style="background:#f0fdf4;border-color:#86efac;color:#166534;"></div>
-
-      <section class="data-editor" id="wh-receipt-builder" hidden>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
-          <div>
-            <p class="eyebrow" style="margin-bottom:4px;">Lập phiếu nhập kho mới (UC-21 / FR-INV-02)</p>
-            <h3 style="margin:0;">Chọn nhà cung cấp, thêm mặt hàng nhập và đơn giá nhập</h3>
-          </div>
-          <button class="button button--ghost" type="button" id="close-receipt-builder-btn">Đóng biểu mẫu</button>
-        </div>
-
-        <div class="editor-grid" style="margin-bottom:18px;">
-          <label>Nhà cung cấp (Đang hoạt động - ACTIVE) *
-            <select id="receipt-supplier-select" required>
-              <option value="">-- Chọn nhà cung cấp --</option>
-            </select>
-          </label>
-          <label>Ghi chú phiếu nhập
-            <input id="receipt-note-input" maxlength="1000" placeholder="VD: Nhập lô hàng văn phòng phẩm đợt 1 tháng này...">
-          </label>
-        </div>
-
-        <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px;background:#f8fafc;margin-bottom:18px;">
-          <strong style="display:block;margin-bottom:10px;font-size:0.82rem;color:#1e293b;">
-            Thêm sản phẩm vào phiếu nhập (Mỗi sản phẩm xuất hiện tối đa 1 dòng trên phiếu - DB-DECISION-07)
-          </strong>
-          <div class="receipt-picker-grid">
-            <label style="font-size:0.72rem;font-weight:600;color:#40506a;">Sản phẩm (ACTIVE)
-              <select id="receipt-product-picker" style="width:100%;margin-top:6px;padding:10px;border-radius:9px;border:1px solid #cdd7df;background:#fff;"></select>
-            </label>
-            <label style="font-size:0.72rem;font-weight:600;color:#40506a;">Số lượng nhập (&gt; 0)
-              <input id="receipt-picker-qty" type="number" min="1" step="1" value="10" style="width:100%;margin-top:6px;padding:10px;border-radius:9px;border:1px solid #cdd7df;background:#fff;">
-            </label>
-            <label style="font-size:0.72rem;font-weight:600;color:#40506a;">Đơn giá nhập (₫, &ge; 0)
-              <input id="receipt-picker-price" type="number" min="0" step="100" value="0" style="width:100%;margin-top:6px;padding:10px;border-radius:9px;border:1px solid #cdd7df;background:#fff;">
-            </label>
-            <button class="button button--ghost" type="button" id="add-receipt-line-btn">+ Thêm vào phiếu</button>
-          </div>
-        </div>
-
-        <div class="data-table-wrap" style="margin-bottom:16px;">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Mã SP</th>
-                <th>Tên sản phẩm</th>
-                <th>Tồn hiện tại</th>
-                <th>Số lượng nhập</th>
-                <th>Đơn giá nhập (₫)</th>
-                <th>Thành tiền</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="receipt-draft-rows">
-              <tr><td class="empty-cell" colspan="7">Chưa có mặt hàng nào trong phiếu nhập.</td></tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;padding:14px 18px;border-radius:12px;background:#f0fdf4;border:1px solid #86efac;">
-          <div>
-            <strong style="display:block;color:#166534;">Tổng giá trị phiếu nhập (tự động tính)</strong>
-            <small id="receipt-draft-summary" style="color:#15803d;">0 mặt hàng / 0 đơn vị nhập</small>
-          </div>
-          <strong id="receipt-draft-total" style="font-size:1.4rem;color:#14532d;">0 ₫</strong>
-        </div>
-
-        <div class="editor-actions" style="margin-top:18px;">
-          <button class="button button--ghost" type="button" id="clear-receipt-draft-btn">Làm mới dòng hàng</button>
-          <button class="button button--ghost" type="button" id="save-pending-receipt-btn">
-            Lưu phiếu chờ xác nhận (PENDING)
-          </button>
-          <button class="button button--primary" type="button" id="save-confirm-receipt-btn">
-            Tạo & Xác nhận nhập kho ngay (CONFIRMED)
-          </button>
-        </div>
-      </section>
-
-      <form class="data-filter" id="wh-receipt-filter" style="grid-template-columns:minmax(220px,1fr) 190px 160px 160px auto auto;">
-        <input name="query" placeholder="Tìm theo mã phiếu (PNK-...) hoặc tên nhà cung cấp">
-        <select name="status">
-          <option value="">Tất cả trạng thái</option>
-          <option value="PENDING">PENDING (Chờ xác nhận)</option>
-          <option value="CONFIRMED">CONFIRMED (Đã nhập kho)</option>
-        </select>
-        <label>Từ ngày<input name="fromDate" type="date"></label>
-        <label>Đến ngày<input name="toDate" type="date"></label>
-        <button class="button button--ghost" type="submit">Lọc phiếu</button>
-        <button class="button button--ghost" type="button" id="wh-receipt-reset">Tất cả</button>
-      </form>
-
-      <div class="data-panel">
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Mã phiếu nhập</th>
-                <th>Nhà cung cấp</th>
-                <th>Thời gian lập</th>
-                <th>Người lập</th>
-                <th>Tổng chi phí</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody id="wh-receipt-rows">
-              <tr><td class="empty-cell" colspan="7">Đang tải danh sách phiếu nhập kho...</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="data-count" id="wh-receipt-count"></p>
+    <div class="admin-page__heading">
+      <div>
+        <h2>Lập, cập nhật &amp; xác nhận phiếu nhập hàng</h2>
+        <p>Phiếu mới lưu ở trạng thái Chờ xác nhận (chưa cộng tồn). Chỉ cộng tồn một lần khi xác nhận nhập hàng.</p>
       </div>
+      <button type="button" class="button button--primary" id="pr-new-btn">+ Lập phiếu nhập mới</button>
+    </div>
 
-      <section class="invoice-detail" id="wh-receipt-detail" hidden></section>
-    </section>
-  `, { active: 'Nhập hàng (Phiếu nhập)' });
+    <div class="data-editor" id="pr-editor" hidden>
+      <h3 id="pr-editor-title">Lập phiếu nhập hàng mới (lưu tạm PENDING)</h3>
+      <form id="pr-form" novalidate>
+        <input type="hidden" id="pr-edit-id" />
+        <input type="hidden" id="pr-edit-rv" />
+        <div class="editor-grid">
+          <label>Nhà cung cấp *<select id="pr-sup" required></select></label>
+        </div>
 
-  const errorEl = root.querySelector('#wh-receipt-error');
-  const successEl = root.querySelector('#wh-receipt-success');
-  const builderSection = root.querySelector('#wh-receipt-builder');
-  const supplierSelect = root.querySelector('#receipt-supplier-select');
-  const noteInput = root.querySelector('#receipt-note-input');
-  const productPicker = root.querySelector('#receipt-product-picker');
-  const pickerQty = root.querySelector('#receipt-picker-qty');
-  const pickerPrice = root.querySelector('#receipt-picker-price');
-  const draftRowsEl = root.querySelector('#receipt-draft-rows');
-  const draftSummaryEl = root.querySelector('#receipt-draft-summary');
-  const draftTotalEl = root.querySelector('#receipt-draft-total');
-  const filterForm = root.querySelector('#wh-receipt-filter');
-  const receiptRowsEl = root.querySelector('#wh-receipt-rows');
-  const receiptCountEl = root.querySelector('#wh-receipt-count');
-  const detailEl = root.querySelector('#wh-receipt-detail');
+        <div class="receipt-picker-grid" style="margin-top:12px">
+          <label>Chọn sản phẩm (đang kinh doanh)<select id="pr-pick-pro"></select></label>
+          <label>SL nhập (&gt; 0)<input id="pr-pick-qty" type="number" min="1" step="1" value="1" /></label>
+          <label>Đơn giá nhập (VNĐ ≥ 0)<input id="pr-pick-cost" type="number" min="0" step="1" value="0" /></label>
+          <button type="button" class="button button--ghost" id="pr-add-line">+ Thêm dòng</button>
+        </div>
 
-  let suppliers = [];
-  let products = [];
-  let draftLines = [];
+        <div id="pr-lines-wrap" style="margin-top:14px"></div>
+        <div style="margin-top:12px;text-align:right;font-size:1.05rem">
+          Tổng giá trị phiếu: <strong id="pr-draft-total">0 ₫</strong>
+        </div>
 
-  const showError = (err) => {
-    successEl.hidden = true;
-    errorEl.textContent = err instanceof ApiError ? err.message : String(err?.message || err || 'Không thể xử lý yêu cầu.');
-    errorEl.hidden = false;
-  };
+        <div class="form-alert" id="pr-form-err" hidden></div>
+        <div class="editor-actions">
+          <button type="submit" class="button button--primary" id="pr-save-btn">Lưu tạm phiếu chờ xác nhận</button>
+          <button type="button" class="button button--ghost" id="pr-cancel-btn">Đóng</button>
+        </div>
+      </form>
+    </div>
 
-  const showSuccess = (msg) => {
-    errorEl.hidden = true;
-    successEl.textContent = msg;
-    successEl.hidden = false;
-  };
+    <div class="invoice-detail" id="pr-detail-box" hidden style="margin-bottom:20px"></div>
 
-  const clearAlerts = () => {
-    errorEl.hidden = true;
-    successEl.hidden = true;
-  };
+    <form class="data-filter data-filter--dates" id="pr-filter" style="grid-template-columns:1fr 180px 150px 150px auto">
+      <input id="pr-q" placeholder="Tìm theo mã phiếu (PNK-...) hoặc nhà cung cấp…" />
+      <select id="pr-status">
+        <option value="">Mọi trạng thái</option>
+        <option value="PENDING">Chờ xác nhận (PENDING)</option>
+        <option value="CONFIRMED">Đã xác nhận (CONFIRMED)</option>
+      </select>
+      <input id="pr-from" type="date" />
+      <input id="pr-to" type="date" />
+      <button type="submit" class="button button--ghost">Lọc phiếu</button>
+    </form>
 
-  const syncDefaultPurchasePrice = () => {
-    const prod = products.find((p) => p.id === Number(productPicker.value));
-    if (prod) {
-      // Suggest 70% of salePrice as default purchase price convenience
-      const suggested = Math.round((Number(prod.salePrice || 0) * 0.7) / 100) * 100;
-      pickerPrice.value = String(suggested);
-    }
-  };
+    <div class="form-alert" id="pr-err" role="alert" hidden></div>
+    <div class="notice-box notice-box--success" id="pr-notice" hidden></div>
+    <div class="data-panel"><div id="pr-wrap"></div></div>
+  `, { active: 'Phiếu nhập hàng', eyebrow: 'Nhân Viên Kho' });
 
-  const renderBuilderSelectors = () => {
-    supplierSelect.innerHTML = `
-      <option value="">-- Chọn nhà cung cấp đang hoạt động --</option>
-      ${suppliers.map((s) => `
-        <option value="${s.id}">
-          ${escapeHtml(s.supplierCode)} — ${escapeHtml(s.supplierName)}${s.phone ? ` (${escapeHtml(s.phone)})` : ''}
-        </option>
-      `).join('')}
-    `;
+  let currentPage = 0;
+  let formOpId = newOperationId();
+  let activeSuppliers = [];
+  let activeProducts = [];
+  let draftLines = []; // { productId, productCode, productName, unit, quantity, unitCost }
 
-    productPicker.innerHTML = products.length
-      ? products.map((p) => `
-          <option value="${p.id}">
-            ${escapeHtml(p.productCode)} — ${escapeHtml(p.productName)} (Tồn: ${p.stockQuantity ?? 0} | Giá bán: ${formatCurrency(p.salePrice)})
-          </option>
-        `).join('')
-      : '<option value="">-- Không có sản phẩm ACTIVE --</option>';
+  const editor = root.querySelector('#pr-editor');
+  const detailBox = root.querySelector('#pr-detail-box');
+  const formErr = root.querySelector('#pr-form-err');
+  const errBox = root.querySelector('#pr-err');
+  const noticeBox = root.querySelector('#pr-notice');
+  const wrap = root.querySelector('#pr-wrap');
 
-    syncDefaultPurchasePrice();
+  async function loadDropdownData() {
+    const [supRes, proRes] = await Promise.all([
+      listWarehouseSuppliers({ status: 'ACTIVE', page: 0, size: 100 }),
+      listWarehouseProducts({ status: 'ACTIVE', page: 0, size: 100 }),
+    ]);
+    activeSuppliers = supRes.content || [];
+    activeProducts = proRes.content || [];
+    root.querySelector('#pr-pick-pro').innerHTML = activeProducts
+      .map((p) => `<option value="${p.id}">${escapeHtml(p.code)} — ${escapeHtml(p.name)} (${escapeHtml(p.unit)})</option>`)
+      .join('');
+  }
 
-    const preselectedSupplierId = sessionStorage.getItem('ktpm.warehouse.preselectSupplierId');
-    if (preselectedSupplierId) {
-      sessionStorage.removeItem('ktpm.warehouse.preselectSupplierId');
-      supplierSelect.value = preselectedSupplierId;
-      builderSection.hidden = false;
-    }
-  };
-
-  const renderDraftLines = () => {
+  function renderDraftLines() {
+    const linesWrap = root.querySelector('#pr-lines-wrap');
+    const totalEl = root.querySelector('#pr-draft-total');
     if (!draftLines.length) {
-      draftRowsEl.innerHTML = '<tr><td class="empty-cell" colspan="7">Chưa có mặt hàng nào trong phiếu nhập. Hãy chọn sản phẩm phía trên và nhấn "+ Thêm vào phiếu".</td></tr>';
-      draftSummaryEl.textContent = '0 mặt hàng / 0 đơn vị nhập';
-      draftTotalEl.textContent = formatCurrency(0);
+      linesWrap.innerHTML = '<div class="empty-state">Chưa có dòng sản phẩm nào. Chọn sản phẩm ở trên để thêm vào phiếu.</div>';
+      totalEl.textContent = formatCurrency(0);
       return;
     }
-
-    let totalCost = 0;
-    let totalUnits = 0;
-
-    draftRowsEl.innerHTML = draftLines.map((line) => {
-      const lineTotal = line.quantity * line.purchasePrice;
-      totalCost += lineTotal;
-      totalUnits += line.quantity;
-      return `
-        <tr>
-          <td><strong>${escapeHtml(line.productCode)}</strong></td>
-          <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
-          <td>${line.stockQuantity}</td>
-          <td>
-            <input
-              type="number"
-              min="1"
-              step="1"
-              value="${line.quantity}"
-              data-draft-qty="${line.productId}"
-              style="width:84px;padding:6px;border-radius:7px;border:1px solid #cbd5e1;"
-            >
-          </td>
-          <td>
-            <input
-              type="number"
-              min="0"
-              step="100"
-              value="${line.purchasePrice}"
-              data-draft-price="${line.productId}"
-              style="width:128px;padding:6px;border-radius:7px;border:1px solid #cbd5e1;"
-            >
-          </td>
-          <td><strong>${formatCurrency(lineTotal)}</strong></td>
-          <td>
-            <button class="table-action table-action--danger" type="button" data-draft-remove="${line.productId}">Xóa</button>
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    draftSummaryEl.textContent = `${draftLines.length} mặt hàng / ${totalUnits.toLocaleString('vi-VN')} đơn vị nhập`;
-    draftTotalEl.textContent = formatCurrency(totalCost);
-  };
-
-  const renderReceiptDetail = (item) => {
-    const lines = item.items || item.lines || [];
-    const totalCost = item.totalCost ?? item.totalAmount ?? 0;
-    detailEl.hidden = false;
-    detailEl.innerHTML = `
-      <div class="invoice-detail__heading">
-        <div>
-          <p class="eyebrow">Chi tiết phiếu nhập kho (${escapeHtml(item.status)})</p>
-          <h3>${escapeHtml(item.receiptCode)} — ${escapeHtml(item.supplierName)}</h3>
-        </div>
-        <div style="display:flex;align-items:center;gap:12px;">
-          <strong>${formatCurrency(totalCost)}</strong>
-          ${item.status === 'PENDING' ? `
-            <button class="button button--primary" type="button" data-confirm-receipt="${item.id}">
-              Xác nhận nhập kho & Cộng tồn (UC-22)
-            </button>
-          ` : ''}
-        </div>
-      </div>
-      <dl class="invoice-meta">
-        <div><dt>Mã nhà cung cấp</dt><dd>${escapeHtml(item.supplierCode || '—')}</dd></div>
-        <div><dt>Tên nhà cung cấp</dt><dd>${escapeHtml(item.supplierName || '—')}</dd></div>
-        <div><dt>Nhân viên lập</dt><dd>${escapeHtml(item.createdBy || '—')}</dd></div>
-        <div><dt>Thời gian lập</dt><dd>${formatDateTime(item.receiptDate)}</dd></div>
-      </dl>
-      ${item.note ? `<p style="margin:0 0 12px;"><strong>Ghi chú:</strong> ${escapeHtml(item.note)}</p>` : ''}
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Mã SP</th>
-              <th>Tên sản phẩm</th>
-              <th>Số lượng nhập</th>
-              <th>Đơn giá nhập</th>
-              <th>Thành tiền</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${lines.map((line) => `
+    let total = 0;
+    linesWrap.innerHTML = `
+      <table class="data-table">
+        <thead><tr><th>Mã SP</th><th>Tên SP</th><th>ĐVT</th><th style="width:95px">SL nhập</th><th style="width:140px">Đơn giá nhập</th><th>Thành tiền</th><th></th></tr></thead>
+        <tbody>
+          ${draftLines.map((l, idx) => {
+            const sub = l.quantity * l.unitCost;
+            total += sub;
+            return `
               <tr>
-                <td><strong>${escapeHtml(line.productCode)}</strong></td>
-                <td>${renderProductMedia(line.imageUrl, line.productName, '', 'sm')}</td>
-                <td><strong>+${line.quantity}</strong></td>
-                <td>${formatCurrency(line.purchasePrice)}</td>
-                <td><strong>${formatCurrency(line.lineTotal)}</strong></td>
-              </tr>
-            `).join('')}
+                <td><span class="mono-code">${escapeHtml(l.productCode)}</span></td>
+                <td>${escapeHtml(l.productName)}</td>
+                <td>${escapeHtml(l.unit)}</td>
+                <td><input type="number" min="1" step="1" value="${l.quantity}" data-line-qty="${idx}" style="width:76px;padding:6px" /></td>
+                <td><input type="number" min="0" step="1" value="${l.unitCost}" data-line-cost="${idx}" style="width:120px;padding:6px" /></td>
+                <td><strong>${formatCurrency(sub)}</strong></td>
+                <td><button type="button" class="table-action table-action--danger" data-line-rm="${idx}">Xóa</button></td>
+              </tr>`;
+          }).join('')}
+        </tbody>
+      </table>`;
+    totalEl.textContent = formatCurrency(total);
+
+    linesWrap.querySelectorAll('[data-line-qty]').forEach((inp) => inp.addEventListener('change', () => {
+      const val = Number(inp.value);
+      const l = draftLines[Number(inp.dataset.lineQty)];
+      if (!Number.isInteger(val) || val < 1) {
+        formErr.textContent = 'Số lượng nhập phải là số nguyên dương.';
+        formErr.hidden = false;
+        inp.value = String(l.quantity);
+        return;
+      }
+      l.quantity = val;
+      formOpId = newOperationId();
+      renderDraftLines();
+    }));
+    linesWrap.querySelectorAll('[data-line-cost]').forEach((inp) => inp.addEventListener('change', () => {
+      const val = Number(inp.value);
+      const l = draftLines[Number(inp.dataset.lineCost)];
+      if (!Number.isInteger(val) || val < 0) {
+        formErr.textContent = 'Đơn giá nhập phải là số nguyên VNĐ không âm.';
+        formErr.hidden = false;
+        inp.value = String(l.unitCost);
+        return;
+      }
+      l.unitCost = val;
+      formOpId = newOperationId();
+      renderDraftLines();
+    }));
+    linesWrap.querySelectorAll('[data-line-rm]').forEach((btn) => btn.addEventListener('click', () => {
+      draftLines.splice(Number(btn.dataset.lineRm), 1);
+      formOpId = newOperationId();
+      renderDraftLines();
+    }));
+  }
+
+  async function openEditor(existingReceipt = null) {
+    formOpId = newOperationId();
+    formErr.hidden = true;
+    detailBox.hidden = true;
+    await loadDropdownData();
+
+    const supSel = root.querySelector('#pr-sup');
+    supSel.innerHTML = activeSuppliers.map((s) => `<option value="${s.id}">${escapeHtml(s.code)} — ${escapeHtml(s.name)}</option>`).join('');
+
+    if (existingReceipt) {
+      root.querySelector('#pr-editor-title').textContent = `Cập nhật phiếu nhập chờ ${existingReceipt.receiptCode} (Nhà cung cấp cố định)`;
+      root.querySelector('#pr-edit-id').value = String(existingReceipt.id);
+      root.querySelector('#pr-edit-rv').value = String(existingReceipt.rowVersion);
+      if (!activeSuppliers.some((s) => s.id === existingReceipt.supplierId)) {
+        supSel.innerHTML += `<option value="${existingReceipt.supplierId}">${escapeHtml(existingReceipt.supplierCode)} — ${escapeHtml(existingReceipt.supplierName)}</option>`;
+      }
+      supSel.value = String(existingReceipt.supplierId);
+      supSel.disabled = true;
+      draftLines = (existingReceipt.items || []).map((i) => ({
+        productId: i.productId,
+        productCode: i.productCode,
+        productName: i.productName,
+        unit: i.unit,
+        quantity: i.quantity,
+        unitCost: Number(i.unitCost),
+      }));
+    } else {
+      root.querySelector('#pr-editor-title').textContent = 'Lập phiếu nhập hàng mới (lưu tạm PENDING)';
+      root.querySelector('#pr-edit-id').value = '';
+      root.querySelector('#pr-edit-rv').value = '';
+      supSel.disabled = false;
+      draftLines = [];
+    }
+    renderDraftLines();
+    editor.hidden = false;
+  }
+
+  async function openDetail(id) {
+    errBox.hidden = true;
+    editor.hidden = true;
+    try {
+      const d = await getPurchaseReceiptDetail(id);
+      let confirmOpId = newOperationId();
+      detailBox.hidden = false;
+      const isPending = d.status === 'PENDING';
+      detailBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h3 style="margin:0">Phiếu nhập ${escapeHtml(d.receiptCode)}</h3>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="badge ${isPending ? 'badge--warn' : 'badge--ok'}">${isPending ? 'CHỜ XÁC NHẬN' : 'ĐÃ XÁC NHẬN'}</span>
+            <button type="button" class="button button--ghost button--sm" id="pr-detail-close">Đóng</button>
+          </div>
+        </div>
+        <div class="invoice-meta" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px">
+          <div><small>Nhà cung cấp</small><br/><strong>${escapeHtml(d.supplierName)} (${escapeHtml(d.supplierCode)})</strong></div>
+          <div><small>Người lập / Thời gian</small><br/><strong>${escapeHtml(d.createdByName)}</strong><br/><small>${formatDateTime(d.createdAt)}</small></div>
+          <div><small>Xác nhận bởi</small><br/><strong>${escapeHtml(d.confirmedByName || 'Chưa xác nhận')}</strong><br/><small>${d.confirmedAt ? formatDateTime(d.confirmedAt) : '—'}</small></div>
+          <div><small>Tổng giá trị phiếu (v${d.rowVersion})</small><br/><strong>${formatCurrency(d.totalAmount)}</strong></div>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Mã SP</th><th>Tên sản phẩm</th><th>ĐVT</th><th>SL nhập</th><th>Đơn giá nhập</th><th>Thành tiền</th></tr></thead>
+          <tbody>
+            ${(d.items || []).map((i) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(i.productCode)}</span></td>
+                <td>${escapeHtml(i.productName)}</td>
+                <td>${escapeHtml(i.unit)}</td>
+                <td>${i.quantity}</td>
+                <td>${formatCurrency(i.unitCost)}</td>
+                <td><strong>${formatCurrency(i.lineTotal)}</strong></td>
+              </tr>`).join('')}
           </tbody>
         </table>
-      </div>
-    `;
-    detailEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+        <div style="display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:16px">
+          ${isPending ? `
+            <span class="mono-code">Mã xác nhận: ${confirmOpId}</span>
+            <button type="button" class="button button--ghost button--sm" id="pr-edit-draft-btn">Sửa dòng hàng</button>
+            <button type="button" class="button button--primary" id="pr-confirm-btn">Xác nhận nhập hàng &amp; tăng tồn kho</button>
+          ` : '<span style="color:#647188;font-size:.78rem">Phiếu nhập đã xác nhận chỉ đọc, không thể sửa hoặc xác nhận lại.</span>'}
+        </div>`;
 
-  const loadMasterData = async () => {
-    try {
-      const [supData, prodData] = await Promise.all([
-        listWarehouseSuppliers({ status: 'ACTIVE', size: 100 }),
-        listWarehouseProducts({ status: 'ACTIVE', size: 200 }),
-      ]);
-      suppliers = supData.content || [];
-      products = prodData.content || [];
-      renderBuilderSelectors();
-    } catch (error) {
-      showError(error);
-    }
-  };
-
-  const loadReceipts = async () => {
-    const query = filterForm.elements.query.value.trim();
-    const status = filterForm.elements.status.value;
-    const fromDate = filterForm.elements.fromDate.value;
-    const toDate = filterForm.elements.toDate.value;
-
-    if (fromDate && toDate && fromDate > toDate) {
-      showError('Từ ngày không được lớn hơn đến ngày.');
-      return;
-    }
-
-    try {
-      const data = await listPurchaseReceipts({ query, status, fromDate, toDate, size: 100 });
-      const list = data.content || [];
-      receiptCountEl.textContent = `${(data.totalElements ?? list.length).toLocaleString('vi-VN')} phiếu nhập kho`;
-      receiptRowsEl.innerHTML = list.length ? list.map((r) => `
-        <tr>
-          <td><strong>${escapeHtml(r.receiptCode)}</strong></td>
-          <td>
-            <strong>${escapeHtml(r.supplierName)}</strong><br>
-            <small>${escapeHtml(r.supplierCode || '')}</small>
-          </td>
-          <td>${formatDateTime(r.receiptDate)}</td>
-          <td>${escapeHtml(r.createdBy || '—')}</td>
-          <td><strong>${formatCurrency(r.totalCost ?? r.totalAmount ?? 0)}</strong></td>
-          <td>${statusBadge(r.status)}</td>
-          <td class="table-actions">
-            <button class="table-action" type="button" data-view-receipt="${r.id}">Chi tiết</button>
-            ${r.status === 'PENDING' ? `
-              <button class="table-action" type="button" data-confirm-receipt="${r.id}">Xác nhận nhập</button>
-            ` : ''}
-          </td>
-        </tr>
-      `).join('') : '<tr><td class="empty-cell" colspan="7">Không có phiếu nhập kho phù hợp.</td></tr>';
-    } catch (error) {
-      showError(error);
-    }
-  };
-
-  const submitReceipt = async (confirmImmediately) => {
-    clearAlerts();
-    const supplierId = Number(supplierSelect.value);
-    if (!supplierId) {
-      showError('Vui lòng chọn nhà cung cấp đang hoạt động (Bảng 3.4).');
-      return;
-    }
-    if (!draftLines.length) {
-      showError('Phiếu nhập phải có ít nhất một mặt hàng (Bảng 3.4).');
-      return;
-    }
-
-    const pendingBtn = root.querySelector('#save-pending-receipt-btn');
-    const confirmBtn = root.querySelector('#save-confirm-receipt-btn');
-    pendingBtn.disabled = true;
-    confirmBtn.disabled = true;
-
-    try {
-      const created = await createPurchaseReceipt({
-        supplierId,
-        note: noteInput.value.trim() || null,
-        confirmImmediately,
-        items: draftLines.map((line) => ({
-          productId: line.productId,
-          quantity: line.quantity,
-          purchasePrice: line.purchasePrice,
-        })),
-      });
-
-      draftLines = [];
-      noteInput.value = '';
-      supplierSelect.value = '';
-      builderSection.hidden = true;
-      renderDraftLines();
-
-      if (confirmImmediately) {
-        showSuccess(`Đã lập và xác nhận phiếu nhập ${created.receiptCode}, cộng tồn kho và ghi lịch sử INBOUND thành công!`);
-      } else {
-        showSuccess(`Đã lưu phiếu nhập ${created.receiptCode} ở trạng thái PENDING (Chờ xác nhận). Tồn kho sẽ được cộng khi xác nhận phiếu.`);
+      detailBox.querySelector('#pr-detail-close').addEventListener('click', () => { detailBox.hidden = true; });
+      if (isPending) {
+        detailBox.querySelector('#pr-edit-draft-btn').addEventListener('click', () => openEditor(d));
+        detailBox.querySelector('#pr-confirm-btn').addEventListener('click', async () => {
+          if (!confirm(`Xác nhận đã kiểm nhận thực tế đầy đủ hàng cho phiếu ${d.receiptCode}? Sau khi xác nhận tồn kho sẽ tăng và phiếu chuyển sang chỉ đọc.`)) return;
+          const btn = detailBox.querySelector('#pr-confirm-btn');
+          btn.disabled = true;
+          try {
+            const confirmed = await confirmPurchaseReceipt(d.id, d.rowVersion, confirmOpId);
+            noticeBox.innerHTML = `Đã xác nhận phiếu nhập <strong>${escapeHtml(confirmed.receiptCode)}</strong> và cập nhật tồn kho thành công.`;
+            noticeBox.hidden = false;
+            await openDetail(d.id);
+            await load(currentPage);
+          } catch (err) {
+            errBox.innerHTML = `${escapeHtml(err.message)} <a href="/warehouse/transactions?op=${encodeURIComponent(confirmOpId)}" data-link style="font-weight:700;margin-left:8px">Xác minh mã yêu cầu →</a>`;
+            errBox.hidden = false;
+            btn.disabled = false;
+          }
+        });
       }
-
-      renderReceiptDetail(created);
-      await Promise.all([loadReceipts(), loadMasterData()]);
-    } catch (error) {
-      showError(error);
-    } finally {
-      pendingBtn.disabled = false;
-      confirmBtn.disabled = false;
+    } catch (e) {
+      errBox.textContent = e.message;
+      errBox.hidden = false;
     }
-  };
+  }
 
-  root.querySelector('#toggle-create-receipt-btn').addEventListener('click', () => {
-    builderSection.hidden = !builderSection.hidden;
-  });
-
-  root.querySelector('#close-receipt-builder-btn').addEventListener('click', () => {
-    builderSection.hidden = true;
-  });
-
-  productPicker.addEventListener('change', syncDefaultPurchasePrice);
-
-  root.querySelector('#add-receipt-line-btn').addEventListener('click', () => {
-    clearAlerts();
-    const productId = Number(productPicker.value);
-    const prod = products.find((p) => p.id === productId);
-    if (!prod) {
-      showError('Vui lòng chọn sản phẩm hợp lệ.');
-      return;
+  async function load(page = 0) {
+    currentPage = page;
+    errBox.hidden = true;
+    wrap.innerHTML = '<div class="empty-state">Đang tải danh sách phiếu nhập…</div>';
+    try {
+      const res = await listPurchaseReceipts({
+        query: root.querySelector('#pr-q').value.trim(),
+        status: root.querySelector('#pr-status').value,
+        fromDate: root.querySelector('#pr-from').value,
+        toDate: root.querySelector('#pr-to').value,
+        page,
+        size: 20,
+      });
+      const rows = res.content || [];
+      if (!rows.length) {
+        wrap.innerHTML = '<div class="empty-state">Không tìm thấy phiếu nhập hàng nào phù hợp.</div>';
+        return;
+      }
+      wrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Mã phiếu</th><th>Nhà cung cấp</th><th>Ngày lập (VN)</th><th>Người lập</th><th>Tổng giá trị</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(r.receiptCode)}</span></td>
+                <td><strong>${escapeHtml(r.supplierName)}</strong><br/><small>${escapeHtml(r.supplierCode)}</small></td>
+                <td>${formatDateTime(r.createdAt)}</td>
+                <td>${escapeHtml(r.createdByName)}</td>
+                <td><strong>${formatCurrency(r.totalAmount)}</strong></td>
+                <td><span class="badge ${r.status === 'CONFIRMED' ? 'badge--ok' : 'badge--warn'}">${r.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Chờ xác nhận'}</span></td>
+                <td><button type="button" class="table-action" data-pr-detail="${r.id}">${r.status === 'PENDING' ? 'Xem / Sửa / Xác nhận' : 'Xem chi tiết'}</button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'whpr')}`;
+      bindPagination(wrap, (p) => load(p));
+      wrap.querySelectorAll('[data-pr-detail]').forEach((b) =>
+        b.addEventListener('click', () => openDetail(Number(b.dataset.prDetail))));
+    } catch (e) {
+      wrap.innerHTML = '';
+      errBox.textContent = e.message;
+      errBox.hidden = false;
     }
-    const qty = parseInt(pickerQty.value, 10);
-    const price = parseFloat(pickerPrice.value);
-    if (Number.isNaN(qty) || qty <= 0) {
-      showError('Số lượng nhập phải lớn hơn 0 (Bảng 3.4).');
-      return;
-    }
-    if (Number.isNaN(price) || price < 0) {
-      showError('Đơn giá nhập không được âm (Bảng 3.4).');
-      return;
-    }
+  }
 
-    const existing = draftLines.find((item) => item.productId === productId);
+  root.querySelector('#pr-new-btn').addEventListener('click', () => openEditor(null));
+  root.querySelector('#pr-cancel-btn').addEventListener('click', () => { editor.hidden = true; });
+  root.querySelector('#pr-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+
+  root.querySelector('#pr-add-line').addEventListener('click', () => {
+    formErr.hidden = true;
+    const pid = Number(root.querySelector('#pr-pick-pro').value);
+    const qty = Number(root.querySelector('#pr-pick-qty').value);
+    const cost = Number(root.querySelector('#pr-pick-cost').value);
+    const p = activeProducts.find((x) => x.id === pid);
+    if (!p) { formErr.textContent = 'Vui lòng chọn sản phẩm.'; formErr.hidden = false; return; }
+    if (!Number.isInteger(qty) || qty < 1) { formErr.textContent = 'Số lượng nhập phải là số nguyên dương.'; formErr.hidden = false; return; }
+    if (!Number.isInteger(cost) || cost < 0) { formErr.textContent = 'Đơn giá nhập phải là số nguyên không âm.'; formErr.hidden = false; return; }
+
+    const existing = draftLines.find((l) => l.productId === pid);
     if (existing) {
+      if (existing.unitCost !== cost) {
+        formErr.textContent = `Sản phẩm "${p.name}" đã có trên phiếu với đơn giá ${formatCurrency(existing.unitCost)}. Khác đơn giá nhập phải tách thành phiếu nhập riêng.`;
+        formErr.hidden = false;
+        return;
+      }
       existing.quantity += qty;
-      existing.purchasePrice = price;
     } else {
       draftLines.push({
-        productId: prod.id,
-        productCode: prod.productCode,
-        productName: prod.productName,
-        imageUrl: prod.imageUrl || null,
-        stockQuantity: prod.stockQuantity ?? 0,
+        productId: p.id,
+        productCode: p.code,
+        productName: p.name,
+        unit: p.unit,
         quantity: qty,
-        purchasePrice: price,
+        unitCost: cost,
       });
     }
+    formOpId = newOperationId();
     renderDraftLines();
   });
 
-  root.querySelector('#clear-receipt-draft-btn').addEventListener('click', () => {
-    draftLines = [];
-    clearAlerts();
-    renderDraftLines();
-  });
-
-  root.querySelector('#save-pending-receipt-btn').addEventListener('click', () => submitReceipt(false));
-  root.querySelector('#save-confirm-receipt-btn').addEventListener('click', () => submitReceipt(true));
-
-  root.addEventListener('change', (event) => {
-    const qtyInput = event.target.closest('[data-draft-qty]');
-    if (qtyInput) {
-      const id = Number(qtyInput.dataset.draftQty);
-      const line = draftLines.find((l) => l.productId === id);
-      const val = parseInt(qtyInput.value, 10);
-      if (line) {
-        line.quantity = Number.isNaN(val) || val < 1 ? 1 : val;
-        renderDraftLines();
-      }
+  root.querySelector('#pr-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formErr.hidden = true;
+    if (!draftLines.length) {
+      formErr.textContent = 'Phiếu nhập phải có ít nhất một dòng sản phẩm.';
+      formErr.hidden = false;
       return;
     }
-
-    const priceInput = event.target.closest('[data-draft-price]');
-    if (priceInput) {
-      const id = Number(priceInput.dataset.draftPrice);
-      const line = draftLines.find((l) => l.productId === id);
-      const val = parseFloat(priceInput.value);
-      if (line) {
-        line.purchasePrice = Number.isNaN(val) || val < 0 ? 0 : val;
-        renderDraftLines();
-      }
+    const editId = root.querySelector('#pr-edit-id').value;
+    const editRv = root.querySelector('#pr-edit-rv').value;
+    const btn = root.querySelector('#pr-save-btn');
+    btn.disabled = true;
+    try {
+      const items = draftLines.map((l) => ({
+        productId: l.productId,
+        quantity: l.quantity,
+        unitCost: l.unitCost,
+      }));
+      const saved = editId
+        ? await updatePurchaseReceipt(Number(editId), { rowVersion: Number(editRv), items }, formOpId)
+        : await createPurchaseReceipt({ supplierId: Number(root.querySelector('#pr-sup').value), items }, formOpId);
+      editor.hidden = true;
+      noticeBox.textContent = editId
+        ? `Đã cập nhật phiếu nhập chờ ${saved.receiptCode}.`
+        : `Đã lập phiếu nhập tạm ${saved.receiptCode} (chưa cộng tồn kho).`;
+      noticeBox.hidden = false;
+      await openDetail(saved.id);
+      await load(0);
+    } catch (err) {
+      if (err.status === 400 || err.status === 409) formOpId = newOperationId();
+      formErr.innerHTML = `${escapeHtml(err.message)} <a href="/warehouse/transactions?op=${encodeURIComponent(formOpId)}" data-link style="font-weight:700;margin-left:8px">Xác minh mã thao tác →</a>`;
+      formErr.hidden = false;
+    } finally {
+      btn.disabled = false;
     }
   });
 
-  root.addEventListener('click', async (event) => {
-    const removeBtn = event.target.closest('[data-draft-remove]');
-    if (removeBtn) {
-      const id = Number(removeBtn.dataset.draftRemove);
-      draftLines = draftLines.filter((l) => l.productId !== id);
-      renderDraftLines();
-      return;
-    }
-
-    const viewBtn = event.target.closest('[data-view-receipt]');
-    if (viewBtn) {
-      clearAlerts();
-      try {
-        const detail = await getPurchaseReceiptDetail(viewBtn.dataset.viewReceipt);
-        renderReceiptDetail(detail);
-      } catch (error) {
-        showError(error);
-      }
-      return;
-    }
-
-    const confirmBtn = event.target.closest('[data-confirm-receipt]');
-    if (confirmBtn) {
-      clearAlerts();
-      confirmBtn.disabled = true;
-      try {
-        const updated = await confirmPurchaseReceipt(confirmBtn.dataset.confirmReceipt);
-        const lineCount = (updated.items || updated.lines || []).length;
-        showSuccess(`Đã xác nhận phiếu nhập ${updated.receiptCode}, cộng tồn kho cho ${lineCount} mặt hàng và ghi lịch sử INBOUND!`);
-        renderReceiptDetail(updated);
-        await Promise.all([loadReceipts(), loadMasterData()]);
-      } catch (error) {
-        showError(error);
-      } finally {
-        confirmBtn.disabled = false;
-      }
-    }
-  });
-
-  filterForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    clearAlerts();
-    loadReceipts();
-  });
-
-  root.querySelector('#wh-receipt-reset').addEventListener('click', () => {
-    filterForm.elements.query.value = '';
-    filterForm.elements.status.value = '';
-    filterForm.elements.fromDate.value = '';
-    filterForm.elements.toDate.value = '';
-    clearAlerts();
-    loadReceipts();
-  });
-
-  await Promise.all([loadMasterData(), loadReceipts()]);
+  await load(0);
 }

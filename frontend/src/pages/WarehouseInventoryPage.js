@@ -1,413 +1,194 @@
 import {
-  ApiError,
-  createStockAdjustment,
-  createStockOutbound,
-  listWarehouseProducts,
+  createStockOutbound, listWarehouseCategories, listWarehouseProducts,
 } from '../api/client.js';
 import { renderWarehouseShell } from '../components/WarehouseShell.js';
-import { escapeHtml, formatCurrency } from '../utils/format.js';
+import {
+  bindPagination, escapeHtml, formatDateTime, newOperationId,
+  renderPaginationHtml, stockAlertBadge,
+} from '../utils/format.js';
 import { renderProductMedia } from '../utils/productImage.js';
 
 export async function renderWarehouseInventoryPage(root, auth) {
   renderWarehouseShell(root, auth, `
-    <section class="admin-page">
-      <header class="admin-page__heading">
-        <div>
-          <h2>Quản lý Tồn kho, Xuất kho & Kiểm kê Điều chỉnh</h2>
-          
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="button button--ghost" type="button" id="open-outbound-btn">- Xuất kho (Outbound)</button>
-          <button class="button button--primary" type="button" id="open-adjust-btn">± Kiểm kê & Điều chỉnh kho</button>
-        </div>
-      </header>
-
-      <div class="form-alert" id="wh-inv-error" role="alert" hidden></div>
-      <div class="form-alert" id="wh-inv-success" role="status" hidden style="background:#f0fdf4;border-color:#86efac;color:#166534;"></div>
-
-      <form class="data-editor" id="wh-outbound-form" hidden>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-          <div>
-            <p class="eyebrow" style="margin-bottom:4px;">Nghiệp vụ Xuất kho</p>
-            <h3 style="margin:0;">Lập phiếu xuất kho nội bộ / xuất hủy / xuất sử dụng</h3>
-          </div>
-          <span class="data-status is-inactive">OUTBOUND (- Tồn kho)</span>
-        </div>
-        <div class="editor-grid editor-grid--three">
-          <label>Sản phẩm cần xuất kho *
-            <select name="productId" id="outbound-product-select" required></select>
-          </label>
-          <label>Số lượng xuất *
-            <input name="quantity" id="outbound-qty-input" type="number" min="1" step="1" value="1" required>
-            <small id="outbound-stock-preview">Tồn hiện tại: —</small>
-          </label>
-          <label>Lý do xuất kho *
-            <input name="reason" maxlength="500" required placeholder="VD: Xuất hàng lỗi/hư hỏng, xuất dùng văn phòng...">
-          </label>
-        </div>
-        <div class="editor-actions">
-          <button class="button button--ghost" type="button" id="cancel-outbound-btn">Hủy</button>
-          <button class="button button--primary" type="submit" id="submit-outbound-btn">Xác nhận Xuất kho & Trừ tồn</button>
-        </div>
-      </form>
-
-      <form class="data-editor" id="wh-adjust-form" hidden>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-          <div>
-            <p class="eyebrow" style="margin-bottom:4px;">Nghiệp vụ Kiểm kê & Điều chỉnh tồn kho</p>
-            <h3 style="margin:0;">Đối chiếu số lượng kiểm đếm thực tế và cân bằng tồn kho</h3>
-          </div>
-          <span class="data-status is-active">ADJUSTMENT (± Kiểm kê)</span>
-        </div>
-        <div class="editor-grid editor-grid--three">
-          <label>Sản phẩm kiểm kê *
-            <select name="productId" id="adjust-product-select" required></select>
-          </label>
-          <label>Số lượng kiểm đếm thực tế (&ge; 0) *
-            <input name="actualQuantity" id="adjust-actual-input" type="number" min="0" step="1" value="0" required>
-            <small id="adjust-diff-preview">Tồn sổ sách: — | Chênh lệch: —</small>
-          </label>
-          <label>Lý do điều chỉnh chênh lệch *
-            <input name="reason" maxlength="500" required placeholder="VD: Kiểm kê định kỳ tháng, bù lệch kiểm đếm...">
-          </label>
-        </div>
-        <div class="editor-actions">
-          <button class="button button--ghost" type="button" id="cancel-adjust-btn">Hủy</button>
-          <button class="button button--primary" type="submit" id="submit-adjust-btn">Cập nhật Tồn kho thực tế</button>
-        </div>
-      </form>
-
-      <form class="data-filter" id="wh-product-filter" style="grid-template-columns:minmax(220px,1fr) 180px 200px auto auto;">
-        <input name="query" placeholder="Tìm theo mã sản phẩm (SP...) hoặc tên sản phẩm (UC-19)">
-        <select name="status">
-          <option value="">Tất cả trạng thái</option>
-          <option value="ACTIVE">Đang hoạt động (ACTIVE)</option>
-          <option value="INACTIVE">Ngừng kinh doanh (INACTIVE)</option>
-        </select>
-        <select name="stockFilter" id="wh-stock-level-filter">
-          <option value="ALL">Mọi mức tồn kho</option>
-          <option value="LOW">Sắp hết hàng (&le; 10)</option>
-          <option value="OUT">Đã hết hàng (= 0)</option>
-        </select>
-        <button class="button button--ghost" type="submit">Tra cứu</button>
-        <button class="button button--ghost" type="button" id="wh-product-reset">Đặt lại</button>
-      </form>
-
-      <div class="data-panel">
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Mã SP</th>
-                <th>Tên sản phẩm</th>
-                <th>Danh mục</th>
-                <th>Giá bán niêm yết</th>
-                <th>Số lượng tồn kho</th>
-                <th>Mức cảnh báo</th>
-                <th>Trạng thái</th>
-                <th>Nghiệp vụ kho</th>
-              </tr>
-            </thead>
-            <tbody id="wh-product-rows">
-              <tr><td class="empty-cell" colspan="8">Đang tải danh sách sản phẩm và tồn kho...</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="data-count" id="wh-product-count"></p>
+    <div class="admin-page__heading">
+      <div>
+        <h2>Tồn kho &amp; Xuất kho ngoài bán hàng</h2>
+        <p>Theo dõi tồn hiện tại (gồm cả sản phẩm ngừng kinh doanh). Xuất kho ngoài bán hàng giảm tồn có kiểm tra tồn thực tế và lý do 1–500 ký tự.</p>
       </div>
-    </section>
-  `, { active: 'Tồn kho & Điều chỉnh' });
+      <span class="mono-code" id="wh-inv-time">—</span>
+    </div>
 
-  const errorEl = root.querySelector('#wh-inv-error');
-  const successEl = root.querySelector('#wh-inv-success');
-  const outboundForm = root.querySelector('#wh-outbound-form');
-  const adjustForm = root.querySelector('#wh-adjust-form');
-  const outboundSelect = root.querySelector('#outbound-product-select');
-  const outboundQtyInput = root.querySelector('#outbound-qty-input');
-  const outboundPreview = root.querySelector('#outbound-stock-preview');
-  const adjustSelect = root.querySelector('#adjust-product-select');
-  const adjustActualInput = root.querySelector('#adjust-actual-input');
-  const adjustDiffPreview = root.querySelector('#adjust-diff-preview');
-  const filterForm = root.querySelector('#wh-product-filter');
-  const stockLevelFilter = root.querySelector('#wh-stock-level-filter');
-  const rowsEl = root.querySelector('#wh-product-rows');
-  const countEl = root.querySelector('#wh-product-count');
+    <div class="data-editor" id="wh-out-box" hidden>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0" id="wh-out-title">Xuất kho ngoài nghiệp vụ bán hàng (UC-KHO04)</h3>
+        <span class="mono-code" id="wh-out-opid"></span>
+      </div>
+      <form id="wh-out-form" novalidate>
+        <input type="hidden" id="wh-out-pro-id" />
+        <input type="hidden" id="wh-out-cur-stock" />
+        <div class="editor-grid editor-grid--three">
+          <label>Sản phẩm<input id="wh-out-pro-label" disabled /></label>
+          <label>Tồn hiện tại<input id="wh-out-stock-ro" disabled /></label>
+          <label>Tồn dự kiến sau xuất<input id="wh-out-after-ro" disabled /></label>
+          <label>Số lượng xuất (nguyên dương) *<input id="wh-out-qty" type="number" min="1" step="1" value="1" required /></label>
+          <label style="grid-column:span 2">Lý do xuất kho (hỏng, tiêu hủy, trả NCC — 1–500 ký tự) *<input id="wh-out-reason" maxlength="500" required placeholder="VD: Hư hỏng do ẩm ướt, tách riêng tiêu hủy" /></label>
+        </div>
+        <div class="form-alert" id="wh-out-err" hidden></div>
+        <div class="editor-actions">
+          <button type="submit" class="button button--primary" id="wh-out-confirm">Xác nhận xuất kho</button>
+          <button type="button" class="button button--ghost" id="wh-out-cancel">Dừng / Hủy</button>
+        </div>
+      </form>
+    </div>
 
-  let allProducts = [];
+    <form class="data-filter" id="wh-inv-filter" style="grid-template-columns:1fr 160px 160px 160px auto">
+      <input id="wh-inv-q" placeholder="Tìm theo mã hoặc tên sản phẩm…" />
+      <select id="wh-inv-cat"><option value="">Tất cả danh mục</option></select>
+      <select id="wh-inv-status">
+        <option value="">Mọi trạng thái</option>
+        <option value="ACTIVE">Đang kinh doanh</option>
+        <option value="INACTIVE">Ngừng kinh doanh</option>
+      </select>
+      <select id="wh-inv-alert">
+        <option value="">Mọi cảnh báo</option>
+        <option value="OUT_OF_STOCK">Hết hàng (= 0)</option>
+        <option value="LOW_STOCK">Sắp hết (1–10)</option>
+        <option value="NORMAL">Bình thường (&gt; 10)</option>
+        <option value="ANOMALY">Bất thường (&lt; 0)</option>
+      </select>
+      <button type="submit" class="button button--ghost">Lọc</button>
+    </form>
 
-  const showError = (err) => {
-    successEl.hidden = true;
-    errorEl.textContent = err instanceof ApiError ? err.message : String(err?.message || err || 'Không thể xử lý yêu cầu.');
-    errorEl.hidden = false;
+    <div class="form-alert" id="wh-inv-err" role="alert" hidden></div>
+    <div class="notice-box notice-box--success" id="wh-inv-notice" hidden></div>
+    <div class="data-panel"><div id="wh-inv-wrap"></div></div>
+  `, { active: 'Tồn kho & Xuất kho', eyebrow: 'Nhân Viên Kho' });
+
+  let currentPage = 0;
+  let lastRows = [];
+  let outboundOpId = newOperationId();
+
+  const outBox = root.querySelector('#wh-out-box');
+  const outErr = root.querySelector('#wh-out-err');
+  const errBox = root.querySelector('#wh-inv-err');
+  const noticeBox = root.querySelector('#wh-inv-notice');
+  const wrap = root.querySelector('#wh-inv-wrap');
+  const timeEl = root.querySelector('#wh-inv-time');
+
+  const updateExpectedStock = () => {
+    const cur = Number(root.querySelector('#wh-out-cur-stock').value || 0);
+    const qty = Number(root.querySelector('#wh-out-qty').value || 0);
+    const after = cur - qty;
+    root.querySelector('#wh-out-after-ro').value = Number.isFinite(after) ? String(after) : '—';
   };
 
-  const showSuccess = (msg) => {
-    errorEl.hidden = true;
-    successEl.textContent = msg;
-    successEl.hidden = false;
+  root.querySelector('#wh-out-qty').addEventListener('input', updateExpectedStock);
+
+  const openOutbound = (p) => {
+    outboundOpId = newOperationId();
+    outErr.hidden = true;
+    root.querySelector('#wh-out-opid').textContent = `Mã thao tác: ${outboundOpId}`;
+    root.querySelector('#wh-out-pro-id').value = String(p.id);
+    root.querySelector('#wh-out-cur-stock').value = String(p.stockQuantity);
+    root.querySelector('#wh-out-pro-label').value = `${p.code} — ${p.name} (${p.unit})${p.status === 'INACTIVE' ? ' [Ngừng bán]' : ''}`;
+    root.querySelector('#wh-out-stock-ro').value = String(p.stockQuantity);
+    root.querySelector('#wh-out-qty').value = '1';
+    root.querySelector('#wh-out-qty').max = String(p.stockQuantity);
+    root.querySelector('#wh-out-reason').value = '';
+    updateExpectedStock();
+    outBox.hidden = false;
   };
 
-  const clearAlerts = () => {
-    errorEl.hidden = true;
-    successEl.hidden = true;
-  };
-
-  const getProductById = (id) => allProducts.find((item) => item.id === Number(id));
-
-  const populateProductSelectors = (selectedId = null) => {
-    const activeItems = allProducts;
-    const optionsHtml = activeItems.length
-      ? activeItems.map((p) => `
-          <option value="${p.id}" ${Number(selectedId) === p.id ? 'selected' : ''}>
-            ${escapeHtml(p.productCode)} — ${escapeHtml(p.productName)} (Tồn: ${p.stockQuantity ?? 0})
-          </option>
-        `).join('')
-      : '<option value="">-- Không có sản phẩm --</option>';
-    outboundSelect.innerHTML = optionsHtml;
-    adjustSelect.innerHTML = optionsHtml;
-    updateOutboundPreview();
-    updateAdjustPreview();
-  };
-
-  const updateOutboundPreview = () => {
-    const prod = getProductById(outboundSelect.value);
-    if (!prod) {
-      outboundPreview.textContent = 'Tồn hiện tại: —';
-      return;
+  async function loadCategories() {
+    try {
+      const cats = await listWarehouseCategories();
+      root.querySelector('#wh-inv-cat').innerHTML = '<option value="">Tất cả danh mục</option>'
+        + (cats || []).map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    } catch {
+      // ignore
     }
-    const current = prod.stockQuantity ?? 0;
-    const qty = parseInt(outboundQtyInput.value, 10) || 0;
-    const after = current - qty;
-    outboundQtyInput.max = String(Math.max(current, 1));
-    if (qty <= 0) {
-      outboundPreview.textContent = `Tồn hiện tại: ${current} | Số lượng xuất phải > 0`;
-      outboundPreview.style.color = '#b42318';
-    } else if (after < 0) {
-      outboundPreview.textContent = `Tồn hiện tại: ${current} | Vượt quá tồn kho (${after}) — Không hợp lệ (FR-INV-06)`;
-      outboundPreview.style.color = '#b42318';
-    } else {
-      outboundPreview.textContent = `Tồn hiện tại: ${current} → Tồn sau xuất: ${after}`;
-      outboundPreview.style.color = '#087b72';
-    }
-  };
+  }
 
-  const updateAdjustPreview = () => {
-    const prod = getProductById(adjustSelect.value);
-    if (!prod) {
-      adjustDiffPreview.textContent = 'Tồn sổ sách: — | Chênh lệch: —';
-      return;
-    }
-    const current = prod.stockQuantity ?? 0;
-    const actual = parseInt(adjustActualInput.value, 10);
-    if (Number.isNaN(actual) || actual < 0) {
-      adjustDiffPreview.textContent = `Tồn sổ sách: ${current} | Số lượng thực tế phải >= 0`;
-      adjustDiffPreview.style.color = '#b42318';
-      return;
-    }
-    const diff = actual - current;
-    if (diff === 0) {
-      adjustDiffPreview.textContent = `Tồn sổ sách: ${current} | Chênh lệch: 0 (Khớp số liệu, không cần điều chỉnh)`;
-      adjustDiffPreview.style.color = '#94500f';
-    } else {
-      const sign = diff > 0 ? `+${diff}` : String(diff);
-      adjustDiffPreview.textContent = `Tồn sổ sách: ${current} | Thực tế: ${actual} | Chênh lệch: ${sign} đơn vị`;
-      adjustDiffPreview.style.color = '#087b72';
-    }
-  };
-
-  const renderTable = () => {
-    const level = stockLevelFilter.value;
-    const filtered = allProducts.filter((item) => {
-      const stock = item.stockQuantity ?? 0;
-      if (level === 'OUT') return stock === 0;
-      if (level === 'LOW') return stock > 0 && stock <= 10;
-      return true;
-    });
-
-    countEl.textContent = `Hiển thị ${filtered.length.toLocaleString('vi-VN')} / ${allProducts.length.toLocaleString('vi-VN')} sản phẩm`;
-
-    if (!filtered.length) {
-      rowsEl.innerHTML = '<tr><td class="empty-cell" colspan="8">Không tìm thấy sản phẩm phù hợp với bộ lọc.</td></tr>';
-      return;
-    }
-
-    rowsEl.innerHTML = filtered.map((item) => {
-      const stock = item.stockQuantity ?? 0;
-      let stockBadge = '<span class="data-status is-active">Đủ hàng</span>';
-      if (stock === 0) {
-        stockBadge = '<span class="data-status is-inactive" style="background:#fff0ef;color:#b42318;border-color:#f3c9c5;">Hết hàng (0)</span>';
-      } else if (stock <= 10) {
-        stockBadge = '<span class="data-status is-inactive">Sắp hết (&le; 10)</span>';
+  async function load(page = 0) {
+    currentPage = page;
+    errBox.hidden = true;
+    wrap.innerHTML = '<div class="empty-state">Đang tải tồn kho…</div>';
+    try {
+      const res = await listWarehouseProducts({
+        query: root.querySelector('#wh-inv-q').value.trim(),
+        categoryId: root.querySelector('#wh-inv-cat').value,
+        status: root.querySelector('#wh-inv-status').value,
+        alertLevel: root.querySelector('#wh-inv-alert').value,
+        page,
+        size: 20,
+      });
+      timeEl.textContent = `Truy xuất lúc: ${formatDateTime(new Date().toISOString())}`;
+      lastRows = res.content || [];
+      if (!lastRows.length) {
+        wrap.innerHTML = '<div class="empty-state">Không có sản phẩm nào phù hợp điều kiện lọc.</div>';
+        return;
       }
+      wrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Mã SP</th><th>Sản phẩm</th><th>Danh mục</th><th>ĐVT</th><th>Tồn hiện tại</th><th>Mốc biến động</th><th>Trạng thái SP</th><th>Cảnh báo</th><th>Thao tác</th></tr></thead>
+          <tbody>
+            ${lastRows.map((p) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(p.code)}</span></td>
+                <td>${renderProductMedia(p.imagePath, p.name, '', 'sm')}</td>
+                <td>${escapeHtml(p.categoryName)}</td>
+                <td>${escapeHtml(p.unit)}</td>
+                <td><strong>${p.stockQuantity}</strong></td>
+                <td>v${p.stockVersion}</td>
+                <td><span class="data-status ${p.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}">${p.status === 'ACTIVE' ? 'Kinh doanh' : 'Ngừng bán'}</span></td>
+                <td>${stockAlertBadge(p.stockQuantity, p.alertLevel)}</td>
+                <td>
+                  <div class="table-actions">
+                    <button type="button" class="table-action" data-out="${p.id}" ${p.stockQuantity <= 0 ? 'disabled' : ''}>Xuất kho</button>
+                    <a class="table-action" href="/warehouse/audit?productId=${p.id}" data-link>Kiểm kê</a>
+                  </div>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'whinv')}`;
+      bindPagination(wrap, (p) => load(p));
+      wrap.querySelectorAll('[data-out]').forEach((b) => b.addEventListener('click', () => {
+        const p = lastRows.find((x) => x.id === Number(b.dataset.out));
+        if (p) openOutbound(p);
+      }));
+    } catch (e) {
+      wrap.innerHTML = '';
+      errBox.textContent = e.message;
+      errBox.hidden = false;
+    }
+  }
 
-      return `
-        <tr>
-          <td><strong>${escapeHtml(item.productCode)}</strong></td>
-          <td>
-            ${renderProductMedia(item.imageUrl, item.productName, item.description || '')}
-          </td>
-          <td>${escapeHtml(item.categoryName || '—')}</td>
-          <td>${formatCurrency(item.salePrice)}</td>
-          <td><strong style="font-size:0.95rem;">${stock.toLocaleString('vi-VN')}</strong></td>
-          <td>${stockBadge}</td>
-          <td>
-            <span class="data-status ${item.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}">
-              ${escapeHtml(item.status)}
-            </span>
-          </td>
-          <td class="table-actions">
-            <button
-              class="table-action"
-              type="button"
-              data-row-outbound="${item.id}"
-              ${stock <= 0 ? 'disabled title="Sản phẩm đã hết hàng, không thể xuất kho"' : ''}
-            >
-              - Xuất kho
-            </button>
-            <button class="table-action" type="button" data-row-adjust="${item.id}">
-              ± Kiểm kê
-            </button>
-          </td>
-        </tr>
-      `;
-    }).join('');
-  };
+  root.querySelector('#wh-out-cancel').addEventListener('click', () => { outBox.hidden = true; });
+  root.querySelector('#wh-inv-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
 
-  const loadProducts = async () => {
+  root.querySelector('#wh-out-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    outErr.hidden = true;
+    const productId = Number(root.querySelector('#wh-out-pro-id').value);
+    const quantity = Number(root.querySelector('#wh-out-qty').value);
+    const reason = root.querySelector('#wh-out-reason').value.trim();
+    const btn = root.querySelector('#wh-out-confirm');
+    btn.disabled = true;
     try {
-      const query = filterForm.elements.query.value.trim();
-      const status = filterForm.elements.status.value;
-      const data = await listWarehouseProducts({ query, status, size: 200 });
-      allProducts = data.content || [];
-      populateProductSelectors(outboundSelect.value || adjustSelect.value);
-      renderTable();
-    } catch (error) {
-      showError(error);
-    }
-  };
-
-  const openOutboundPanel = (productId = null) => {
-    clearAlerts();
-    adjustForm.hidden = true;
-    outboundForm.hidden = false;
-    populateProductSelectors(productId);
-    if (productId) {
-      outboundSelect.value = String(productId);
-    }
-    outboundQtyInput.value = '1';
-    outboundForm.elements.reason.value = '';
-    updateOutboundPreview();
-    outboundForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  const openAdjustPanel = (productId = null) => {
-    clearAlerts();
-    outboundForm.hidden = true;
-    adjustForm.hidden = false;
-    populateProductSelectors(productId);
-    if (productId) {
-      adjustSelect.value = String(productId);
-    }
-    const prod = getProductById(adjustSelect.value);
-    adjustActualInput.value = String(prod ? (prod.stockQuantity ?? 0) : 0);
-    adjustForm.elements.reason.value = '';
-    updateAdjustPreview();
-    adjustForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  root.querySelector('#open-outbound-btn').addEventListener('click', () => openOutboundPanel());
-  root.querySelector('#open-adjust-btn').addEventListener('click', () => openAdjustPanel());
-
-  root.querySelector('#cancel-outbound-btn').addEventListener('click', () => {
-    outboundForm.hidden = true;
-  });
-  root.querySelector('#cancel-adjust-btn').addEventListener('click', () => {
-    adjustForm.hidden = true;
-  });
-
-  outboundSelect.addEventListener('change', updateOutboundPreview);
-  outboundQtyInput.addEventListener('input', updateOutboundPreview);
-
-  adjustSelect.addEventListener('change', () => {
-    const prod = getProductById(adjustSelect.value);
-    if (prod) {
-      adjustActualInput.value = String(prod.stockQuantity ?? 0);
-    }
-    updateAdjustPreview();
-  });
-  adjustActualInput.addEventListener('input', updateAdjustPreview);
-
-  filterForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    clearAlerts();
-    loadProducts();
-  });
-
-  stockLevelFilter.addEventListener('change', renderTable);
-
-  root.querySelector('#wh-product-reset').addEventListener('click', () => {
-    filterForm.elements.query.value = '';
-    filterForm.elements.status.value = '';
-    stockLevelFilter.value = 'ALL';
-    clearAlerts();
-    loadProducts();
-  });
-
-  root.addEventListener('click', (event) => {
-    const outBtn = event.target.closest('[data-row-outbound]');
-    if (outBtn) {
-      openOutboundPanel(Number(outBtn.dataset.rowOutbound));
-      return;
-    }
-    const adjBtn = event.target.closest('[data-row-adjust]');
-    if (adjBtn) {
-      openAdjustPanel(Number(adjBtn.dataset.rowAdjust));
-    }
-  });
-
-  outboundForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    clearAlerts();
-    const submitBtn = root.querySelector('#submit-outbound-btn');
-    submitBtn.disabled = true;
-    try {
-      const tx = await createStockOutbound({
-        productId: Number(outboundSelect.value),
-        quantity: Number(outboundQtyInput.value),
-        reason: outboundForm.elements.reason.value.trim(),
-      });
-      const exportedQty = Math.abs(Number(tx.quantityChange ?? tx.quantity ?? 0));
-      outboundForm.hidden = true;
-      showSuccess(`Đã xuất kho ${exportedQty} sản phẩm "${tx.productName}" (${tx.productCode}), tồn kho: ${tx.quantityBefore} → ${tx.quantityAfter}, và ghi nhật ký OUTBOUND thành công.`);
-      await loadProducts();
-    } catch (error) {
-      showError(error);
+      const m = await createStockOutbound({ productId, quantity, reason }, outboundOpId);
+      outBox.hidden = true;
+      noticeBox.innerHTML = `Xuất kho thành công (${escapeHtml(m.productCode)}: ${m.stockBefore} → <strong>${m.stockAfter}</strong>). Mã thao tác: <span class="mono-code">${escapeHtml(outboundOpId)}</span>`;
+      noticeBox.hidden = false;
+      await load(currentPage);
+    } catch (err) {
+      outErr.innerHTML = `${escapeHtml(err.message)} <a href="/warehouse/transactions?op=${encodeURIComponent(outboundOpId)}" data-link style="font-weight:700;margin-left:8px">Xác minh mã thao tác →</a>`;
+      outErr.hidden = false;
     } finally {
-      submitBtn.disabled = false;
+      btn.disabled = false;
     }
   });
 
-  adjustForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    clearAlerts();
-    const submitBtn = root.querySelector('#submit-adjust-btn');
-    submitBtn.disabled = true;
-    try {
-      const tx = await createStockAdjustment({
-        productId: Number(adjustSelect.value),
-        actualQuantity: Number(adjustActualInput.value),
-        reason: adjustForm.elements.reason.value.trim(),
-      });
-      const diffSign = Number(tx.quantityChange) > 0 ? `+${tx.quantityChange}` : String(tx.quantityChange);
-      adjustForm.hidden = true;
-      showSuccess(`Đã kiểm kê & điều chỉnh tồn kho cho "${tx.productName}" (${tx.productCode}): Tồn ${tx.quantityBefore} → ${tx.quantityAfter} (${diffSign}). Lý do: ${tx.reason || tx.note || ''}`);
-      await loadProducts();
-    } catch (error) {
-      showError(error);
-    } finally {
-      submitBtn.disabled = false;
-    }
-  });
-
-  await loadProducts();
+  await loadCategories();
+  await load(0);
 }

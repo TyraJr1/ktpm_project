@@ -1,13 +1,14 @@
 package com.ktpm.salesmanagement.dto.response;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 public record CustomerResponse(
         Long id,
-        String customerName,
+        String fullName,
         String phone,
         String email,
-        String address,
-        LocalDateTime createdAt
+        Long rowVersion,
+        Instant createdAt,
+        Instant updatedAt
 ) {
 }

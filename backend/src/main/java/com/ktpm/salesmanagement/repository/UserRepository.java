@@ -1,32 +1,44 @@
 package com.ktpm.salesmanagement.repository;
 
 import com.ktpm.salesmanagement.entity.User;
-import org.springframework.data.jpa.repository.JpaRepository;
+import jakarta.persistence.LockModeType;
+import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.util.Optional;
-
 public interface UserRepository extends JpaRepository<User, Long> {
-    Optional<User> findByUsername(String username);
+
+    Optional<User> findByUsernameIgnoreCase(String username);
 
     boolean existsByUsernameIgnoreCase(String username);
 
-    boolean existsByUsernameIgnoreCaseAndIdNot(String username, Long id);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.id = :id")
+    Optional<User> findByIdForUpdate(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.role = 'MANAGER' AND u.status = 'ACTIVE' ORDER BY u.id ASC")
+    List<User> findActiveManagersForUpdate();
 
     @Query("""
-            select u from User u
-            where (:query is null
-                or lower(u.username) like lower(concat('%', :query, '%'))
-                or lower(u.fullName) like lower(concat('%', :query, '%')))
-              and (:role is null or u.role = :role)
-              and (:status is null or u.status = :status)
+            SELECT u FROM User u
+            WHERE (:query IS NULL
+                   OR LOWER(u.username) LIKE LOWER(CONCAT('%', :query, '%'))
+                   OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :query, '%'))
+                   OR (u.email IS NOT NULL AND LOWER(u.email) LIKE LOWER(CONCAT('%', :query, '%'))))
+              AND (:role IS NULL OR u.role = :role)
+              AND (:status IS NULL OR u.status = :status)
+            ORDER BY u.id ASC
             """)
-    Page<User> search(@Param("query") String query,
-                      @Param("role") String role,
-                      @Param("status") String status,
-                      Pageable pageable);
+    Page<User> search(
+            @Param("query") String query,
+            @Param("role") String role,
+            @Param("status") String status,
+            Pageable pageable
+    );
 }
-

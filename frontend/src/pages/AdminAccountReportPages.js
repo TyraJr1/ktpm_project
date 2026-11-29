@@ -1,180 +1,512 @@
 import {
-  ApiError, createAccount, deleteAccount, getInventoryReport,
-  getReportSummary, getTopProducts, listAccounts, updateAccount,
+  createAccount, deleteAccount, getInventoryReport, getReportSummary, getTopProducts,
+  listAccounts, resetAccountPassword, updateAccountInfo, updateAccountRole, updateAccountStatus,
 } from '../api/client.js';
 import { renderShell } from '../components/AppShell.js';
-import { renderProductMedia } from '../utils/productImage.js';
+import {
+  bindPagination, escapeHtml, formatCurrency, formatDateOnly, formatDateTime,
+  formatNumber, newOperationId, renderPaginationHtml, stockAlertBadge, todayVnIso,
+} from '../utils/format.js';
+import { displayRole } from '../utils/userDisplay.js';
 
-const esc = (value) => String(value ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#039;');
-const money = (value) => new Intl.NumberFormat('vi-VN', {
-  style: 'currency', currency: 'VND', maximumFractionDigits: 0,
-}).format(Number(value || 0));
+const showErr = (box, err) => {
+  box.textContent = err?.message || 'Thao tác không thành công.';
+  box.hidden = false;
+};
 
-function pageLayout(title, description, body, action = '') {
-  return `<section class="admin-page">
-    <header class="admin-page__heading"><div><h2>${title}</h2><p>${description}</p></div>${action}</header>
-    <div class="form-alert" id="page-error" role="alert" hidden></div>${body}
-  </section>`;
-}
-
-function showError(root, error) {
-  const alert = root.querySelector('#page-error');
-  alert.textContent = error instanceof ApiError ? error.message : 'Không thể xử lý yêu cầu.';
-  alert.hidden = false;
-}
-
-function clearError(root) {
-  root.querySelector('#page-error').hidden = true;
-}
-
-const roleName = (role) => ({
-  ADMIN: 'Quản trị viên', SALES_STAFF: 'Nhân viên bán hàng', WAREHOUSE_STAFF: 'Nhân viên kho',
-}[role] || role);
-
-function statusBadge(status) {
-  const active = status === 'ACTIVE';
-  return `<span class="data-status ${active ? 'is-active' : 'is-inactive'}">${active ? 'Hoạt động' : 'Ngừng hoạt động'}</span>`;
-}
-
+// ── 1. Quản lý tài khoản (UC-QL01.01..07) ──
 export async function renderAccountPage(root, auth) {
-  renderShell(root, auth, pageLayout('Quản lý tài khoản',
-    'Tạo, cập nhật, phân quyền và quản lý trạng thái người sử dụng hệ thống.', `
-    <form class="data-editor" id="account-form" hidden>
-      <input type="hidden" name="id">
-      <div class="editor-grid editor-grid--three">
-        <label>Tên đăng nhập<input name="username" maxlength="100" required></label>
-        <label>Họ tên<input name="fullName" maxlength="150" required></label>
-        <label>Vai trò<select name="role" required>
-          <option value="ADMIN">Quản trị viên</option><option value="SALES_STAFF">Nhân viên bán hàng</option>
-          <option value="WAREHOUSE_STAFF">Nhân viên kho</option></select></label>
-        <label>Email<input name="email" type="email" maxlength="150"></label>
-        <label>Điện thoại<input name="phone" maxlength="20"></label>
-        <label>Trạng thái<select name="status"><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select></label>
-        <label class="editor-grid__wide">Mật khẩu <small id="password-help">Bắt buộc khi tạo mới; ít nhất 8 ký tự, có chữ hoa, chữ thường và số.</small>
-          <input name="password" type="password" autocomplete="new-password"></label>
-      </div>
-      <div class="editor-actions"><button class="button button--ghost" type="button" data-cancel>Hủy</button><button class="button button--primary" type="submit">Lưu</button></div>
-    </form>
-    <form class="data-filter" id="account-filter"><input name="query" placeholder="Tìm theo tài khoản hoặc họ tên">
-      <select name="role"><option value="">Tất cả vai trò</option><option value="ADMIN">Quản trị viên</option><option value="SALES_STAFF">Nhân viên bán hàng</option><option value="WAREHOUSE_STAFF">Nhân viên kho</option></select>
-      <select name="status"><option value="">Tất cả trạng thái</option><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngừng hoạt động</option></select>
-      <button class="button button--ghost">Tìm kiếm</button></form>
-    <div class="data-panel"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Liên hệ</th><th>Vai trò</th><th>Trạng thái</th><th></th></tr></thead><tbody id="account-rows"></tbody></table></div><p class="data-count" id="account-count"></p></div>
-  `, '<button class="button button--primary" type="button" id="new-account">Thêm tài khoản</button>'), { active: 'Tài khoản' });
+  renderShell(root, auth, `
+    <div class="admin-page__heading">
+      <div><h2>Quản lý tài khoản nhân sự</h2><p>Mật khẩu tạm do hệ thống sinh ngẫu nhiên một lần; mọi thao tác khóa, đổi vai trò hoặc đặt lại mật khẩu đều thu hồi phiên truy cập cũ.</p></div>
+      <button class="button button--primary" id="acc-add" type="button">+ Tạo tài khoản</button>
+    </div>
 
-  const form = root.querySelector('#account-form');
-  const filter = root.querySelector('#account-filter');
-  let records = [];
-  const load = async () => {
-    clearError(root);
-    try {
-      const data = await listAccounts({ query: filter.elements.query.value, role: filter.elements.role.value,
-        status: filter.elements.status.value, size: 100 });
-      records = data.content;
-      root.querySelector('#account-count').textContent = `${data.totalElements.toLocaleString('vi-VN')} tài khoản`;
-      root.querySelector('#account-rows').innerHTML = records.length ? records.map((item) => `<tr>
-        <td><strong>${esc(item.username)}</strong></td><td>${esc(item.fullName)}</td>
-        <td>${esc(item.phone || '—')}<br><small>${esc(item.email || '')}</small></td>
-        <td>${esc(roleName(item.role))}</td><td>${statusBadge(item.status)}</td>
-        <td class="table-actions"><button class="table-action" data-account-edit="${item.id}">Sửa</button><button class="table-action table-action--danger" data-account-delete="${item.id}">Xóa</button></td></tr>`).join('')
-        : '<tr><td class="empty-cell" colspan="6">Không có tài khoản phù hợp.</td></tr>';
-    } catch (error) { showError(root, error); }
-  };
-  const open = (item = null) => {
-    form.hidden = false;
-    form.elements.id.value = item?.id || '';
-    ['username', 'fullName', 'email', 'phone'].forEach((name) => { form.elements[name].value = item?.[name] || ''; });
-    form.elements.role.value = item?.role || 'SALES_STAFF';
-    form.elements.status.value = item?.status || 'ACTIVE';
-    form.elements.password.value = '';
-    form.elements.password.required = !item;
-    root.querySelector('#password-help').textContent = item
-      ? 'Để trống nếu không đổi mật khẩu.' : 'Bắt buộc khi tạo mới; ít nhất 8 ký tự, có chữ hoa, chữ thường và số.';
-    form.elements.username.focus();
-  };
-  root.querySelector('#new-account').addEventListener('click', () => open());
-  filter.addEventListener('submit', (event) => { event.preventDefault(); load(); });
-  root.addEventListener('click', async (event) => {
-    const edit = event.target.closest('[data-account-edit]');
-    if (edit) open(records.find((item) => item.id === Number(edit.dataset.accountEdit)));
-    const remove = event.target.closest('[data-account-delete]');
-    if (remove && window.confirm('Bạn có chắc muốn xóa tài khoản này?')) {
-      clearError(root);
-      try { await deleteAccount(remove.dataset.accountDelete); await load(); } catch (error) { showError(root, error); }
+    <div class="notice-box notice-box--success" id="acc-secret-box" hidden></div>
+    <div class="notice-box notice-box--info" id="acc-notice" hidden></div>
+
+    <div class="data-editor" id="acc-editor" hidden>
+      <h3 id="acc-editor-title">Tạo tài khoản mới</h3>
+      <form id="acc-form" novalidate>
+        <input type="hidden" id="acc-id" />
+        <input type="hidden" id="acc-rv" />
+        <div class="editor-grid editor-grid--three">
+          <label>Tên đăng nhập *<input id="acc-username" maxlength="100" placeholder="Không khoảng trắng" /></label>
+          <label>Họ tên *<input id="acc-fullname" maxlength="150" required /></label>
+          <label id="acc-role-wrap">Vai trò *<select id="acc-role">
+            <option value="SALES">Nhân viên bán hàng (SALES)</option>
+            <option value="WAREHOUSE">Nhân viên kho (WAREHOUSE)</option>
+            <option value="MANAGER">Quản lý (MANAGER)</option>
+          </select></label>
+          <label>Số điện thoại<input id="acc-phone" maxlength="20" placeholder="Tùy chọn" /></label>
+          <label>Thư điện tử (Email)<input id="acc-email" maxlength="254" placeholder="Tùy chọn" /></label>
+        </div>
+        <div class="form-alert" id="acc-form-err" hidden></div>
+        <div class="editor-actions">
+          <button class="button button--primary" type="submit" id="acc-save">Xác nhận</button>
+          <button class="button button--ghost" type="button" id="acc-cancel">Hủy</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="data-editor" id="acc-role-editor" hidden>
+      <h3 id="acc-role-title">Phân quyền vai trò</h3>
+      <p class="notice-box notice-box--warn">Cảnh báo: Sau khi đổi vai trò thành công, toàn bộ phiên truy cập cũ của tài khoản này sẽ bị thu hồi ngay lập tức.</p>
+      <form id="acc-role-form">
+        <input type="hidden" id="ar-id" />
+        <input type="hidden" id="ar-rv" />
+        <div class="editor-grid">
+          <label>Vai trò mới *<select id="ar-role">
+            <option value="MANAGER">Quản lý (MANAGER)</option>
+            <option value="SALES">Nhân viên bán hàng (SALES)</option>
+            <option value="WAREHOUSE">Nhân viên kho (WAREHOUSE)</option>
+          </select></label>
+        </div>
+        <div class="form-alert" id="ar-err" hidden></div>
+        <div class="editor-actions">
+          <button class="button button--primary" type="submit">Xác nhận đổi vai trò</button>
+          <button class="button button--ghost" type="button" id="ar-cancel">Hủy</button>
+        </div>
+      </form>
+    </div>
+
+    <form class="data-filter" id="acc-filter" style="grid-template-columns:1fr 180px 180px auto auto">
+      <input id="acc-q" placeholder="Tìm tên đăng nhập, họ tên, email…" />
+      <select id="acc-filter-role">
+        <option value="">Tất cả vai trò</option>
+        <option value="MANAGER">Quản lý</option>
+        <option value="SALES">Nhân viên bán hàng</option>
+        <option value="WAREHOUSE">Nhân viên kho</option>
+      </select>
+      <select id="acc-filter-status">
+        <option value="">Tất cả trạng thái</option>
+        <option value="ACTIVE">Đang hoạt động</option>
+        <option value="INACTIVE">Đã khóa</option>
+      </select>
+      <button class="button button--ghost" type="submit">Tìm kiếm</button>
+      <button class="button button--ghost" type="button" id="acc-reset">Tất cả</button>
+    </form>
+
+    <div class="form-alert" id="acc-list-err" hidden></div>
+    <div class="data-panel"><div id="acc-table-wrap"></div></div>
+  `, { active: 'Tài khoản', eyebrow: 'Quản trị Nhân sự' });
+
+  let currentPage = 0;
+  let editorOpId = newOperationId();
+  let roleOpId = newOperationId();
+  let lastRows = [];
+
+  const editor = root.querySelector('#acc-editor');
+  const roleEditor = root.querySelector('#acc-role-editor');
+  const secretBox = root.querySelector('#acc-secret-box');
+  const notice = root.querySelector('#acc-notice');
+  const formErr = root.querySelector('#acc-form-err');
+  const listErr = root.querySelector('#acc-list-err');
+  const wrap = root.querySelector('#acc-table-wrap');
+
+  const showTempPasswordBanner = (username, tempPassword, msg) => {
+    secretBox.hidden = false;
+    secretBox.innerHTML = `
+      <div><strong>${escapeHtml(msg)}</strong></div>
+      <div style="margin-top:6px">Tài khoản: <strong>${escapeHtml(username)}</strong></div>
+      ${tempPassword ? `
+        <div class="secret-reveal">
+          <span id="temp-pw-text">${escapeHtml(tempPassword)}</span>
+          <button type="button" class="button button--ghost button--sm" id="copy-temp-pw" style="color:#fff;border-color:rgba(255,255,255,.35)">Sao chép</button>
+        </div>
+        <small>Mật khẩu tạm chỉ hiển thị duy nhất một lần này. Người dùng bắt buộc đổi mật khẩu ở lần đăng nhập kế tiếp.</small>
+      ` : ''}`;
+    const copyBtn = secretBox.querySelector('#copy-temp-pw');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(tempPassword);
+          copyBtn.textContent = 'Đã chép';
+        } catch {
+          copyBtn.textContent = 'Hãy chép tay';
+        }
+      });
     }
-    if (event.target.closest('[data-cancel]')) form.hidden = true;
+  };
+
+  const openEditor = (row = null) => {
+    editorOpId = newOperationId();
+    roleEditor.hidden = true;
+    formErr.hidden = true;
+    const isEdit = Boolean(row);
+    root.querySelector('#acc-editor-title').textContent = isEdit
+      ? `Cập nhật thông tin hành chính (${row.username})`
+      : 'Tạo tài khoản nhân sự mới';
+    root.querySelector('#acc-id').value = isEdit ? String(row.id) : '';
+    root.querySelector('#acc-rv').value = isEdit ? String(row.rowVersion ?? 0) : '';
+    const uInput = root.querySelector('#acc-username');
+    uInput.value = isEdit ? row.username : '';
+    uInput.disabled = isEdit;
+    root.querySelector('#acc-fullname').value = isEdit ? row.fullName : '';
+    root.querySelector('#acc-phone').value = row?.phone || '';
+    root.querySelector('#acc-email').value = row?.email || '';
+    root.querySelector('#acc-role-wrap').hidden = isEdit;
+    editor.hidden = false;
+  };
+
+  async function load(page = 0) {
+    currentPage = page;
+    listErr.hidden = true;
+    wrap.innerHTML = '<div class="empty-state">Đang tải danh sách tài khoản…</div>';
+    try {
+      const res = await listAccounts({
+        query: root.querySelector('#acc-q').value.trim(),
+        role: root.querySelector('#acc-filter-role').value,
+        status: root.querySelector('#acc-filter-status').value,
+        page,
+        size: 20,
+      });
+      lastRows = res.content || [];
+      if (!lastRows.length) {
+        wrap.innerHTML = '<div class="empty-state">Không có tài khoản nào phù hợp điều kiện lọc.</div>';
+        return;
+      }
+      wrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Liên hệ</th><th>Vai trò</th><th>Trạng thái</th><th>Mật khẩu tạm</th><th>Thao tác</th></tr></thead>
+          <tbody>
+            ${lastRows.map((a) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(a.username)}</span>${a.id === auth.userId ? ' <small>(Bạn)</small>' : ''}</td>
+                <td><strong>${escapeHtml(a.fullName)}</strong></td>
+                <td><small>${escapeHtml(a.phone || '—')}<br/>${escapeHtml(a.email || '—')}</small></td>
+                <td>${escapeHtml(displayRole(a.role))}</td>
+                <td><span class="data-status ${a.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}">${a.status === 'ACTIVE' ? 'Hoạt động' : 'Đã khóa'}</span></td>
+                <td>${a.mustChangePassword ? '<span class="badge badge--warn">Phải đổi</span>' : '<span class="badge badge--neutral">Đã đặt</span>'}</td>
+                <td>
+                  <div class="table-actions">
+                    <button type="button" class="table-action" data-edit="${a.id}">Sửa HS</button>
+                    <button type="button" class="table-action" data-role="${a.id}">Phân quyền</button>
+                    <button type="button" class="table-action" data-status="${a.id}">${a.status === 'ACTIVE' ? 'Khóa' : 'Mở khóa'}</button>
+                    <button type="button" class="table-action" data-resetpw="${a.id}">Đặt lại MK</button>
+                    <button type="button" class="table-action table-action--danger" data-del="${a.id}">Xóa</button>
+                  </div>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'acc')}`;
+
+      bindPagination(wrap, (p) => load(p));
+      wrap.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.edit));
+        if (row) openEditor(row);
+      }));
+      wrap.querySelectorAll('[data-role]').forEach((b) => b.addEventListener('click', () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.role));
+        if (!row) return;
+        roleOpId = newOperationId();
+        editor.hidden = true;
+        root.querySelector('#ar-err').hidden = true;
+        root.querySelector('#acc-role-title').textContent = `Phân quyền tài khoản ${row.username} (hiện tại: ${displayRole(row.role)})`;
+        root.querySelector('#ar-id').value = String(row.id);
+        root.querySelector('#ar-rv').value = String(row.rowVersion);
+        root.querySelector('#ar-role').value = row.role;
+        roleEditor.hidden = false;
+      }));
+      wrap.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.status));
+        if (!row) return;
+        const nextStatus = row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+        const msg = nextStatus === 'INACTIVE'
+          ? `Xác nhận KHÓA tài khoản "${row.username}"? Mọi phiên đăng nhập đang hoạt động sẽ bị thu hồi ngay.`
+          : `Xác nhận MỞ KHÓA tài khoản "${row.username}"? (Phiên cũ không được khôi phục; người dùng cần đăng nhập lại)`;
+        if (!confirm(msg)) return;
+        try {
+          await updateAccountStatus(row.id, { status: nextStatus, rowVersion: row.rowVersion }, newOperationId());
+          notice.textContent = `Đã ${nextStatus === 'INACTIVE' ? 'khóa' : 'mở khóa'} tài khoản "${row.username}".`;
+          notice.hidden = false;
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+        }
+      }));
+      wrap.querySelectorAll('[data-resetpw]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.resetpw));
+        if (!row) return;
+        if (!confirm(`Xác nhận đặt lại mật khẩu tạm mới cho "${row.username}"? Mật khẩu và các phiên cũ sẽ bị vô hiệu ngay lập tức.`)) return;
+        try {
+          const resReset = await resetAccountPassword(row.id, row.rowVersion, newOperationId());
+          showTempPasswordBanner(row.username, resReset.temporaryPassword, resReset.message);
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+        }
+      }));
+      wrap.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+        const row = lastRows.find((r) => r.id === Number(b.dataset.del));
+        if (!row) return;
+        if (!confirm(`Xác nhận xóa vĩnh viễn tài khoản "${row.username}"? (Chỉ xóa được khi chưa phát sinh dữ liệu liên kết)`)) return;
+        try {
+          await deleteAccount(row.id, row.rowVersion, newOperationId());
+          notice.textContent = `Đã xóa tài khoản "${row.username}".`;
+          notice.hidden = false;
+          await load(currentPage);
+        } catch (err) {
+          showErr(listErr, err);
+          if (err.errorCode === 'ACCOUNT_HAS_LINKED_DATA' && row.status === 'ACTIVE'
+            && confirm(`${err.message}\n\nBạn có muốn KHÓA tài khoản "${row.username}" thay cho việc xóa không?`)) {
+            try {
+              await updateAccountStatus(row.id, { status: 'INACTIVE', rowVersion: row.rowVersion }, newOperationId());
+              notice.textContent = `Đã khóa tài khoản "${row.username}".`;
+              notice.hidden = false;
+              listErr.hidden = true;
+              await load(currentPage);
+            } catch (e2) {
+              showErr(listErr, e2);
+            }
+          }
+        }
+      }));
+    } catch (err) {
+      wrap.innerHTML = '';
+      showErr(listErr, err);
+    }
+  }
+
+  root.querySelector('#acc-add').addEventListener('click', () => openEditor(null));
+  root.querySelector('#acc-cancel').addEventListener('click', () => { editor.hidden = true; });
+  root.querySelector('#ar-cancel').addEventListener('click', () => { roleEditor.hidden = true; });
+  root.querySelector('#acc-filter').addEventListener('submit', (e) => { e.preventDefault(); load(0); });
+  root.querySelector('#acc-reset').addEventListener('click', () => {
+    root.querySelector('#acc-q').value = '';
+    root.querySelector('#acc-filter-role').value = '';
+    root.querySelector('#acc-filter-status').value = '';
+    load(0);
   });
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault(); clearError(root);
-    const id = form.elements.id.value;
-    const body = { username: form.elements.username.value, fullName: form.elements.fullName.value,
-      email: form.elements.email.value, phone: form.elements.phone.value, role: form.elements.role.value,
-      status: form.elements.status.value,
-      ...(form.elements.password.value ? { password: form.elements.password.value } : {}) };
+
+  root.querySelector('#acc-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formErr.hidden = true;
+    const id = root.querySelector('#acc-id').value;
+    const saveBtn = root.querySelector('#acc-save');
+    saveBtn.disabled = true;
     try {
       if (id) {
-        await updateAccount(id, body);
+        await updateAccountInfo(Number(id), {
+          fullName: root.querySelector('#acc-fullname').value.trim(),
+          phone: root.querySelector('#acc-phone').value.trim() || null,
+          email: root.querySelector('#acc-email').value.trim() || null,
+          rowVersion: Number(root.querySelector('#acc-rv').value),
+        }, editorOpId);
+        editor.hidden = true;
+        notice.textContent = 'Cập nhật thông tin hành chính tài khoản thành công.';
+        notice.hidden = false;
+        await load(currentPage);
       } else {
-        await createAccount({ ...body, password: form.elements.password.value });
+        const res = await createAccount({
+          username: root.querySelector('#acc-username').value.trim(),
+          fullName: root.querySelector('#acc-fullname').value.trim(),
+          phone: root.querySelector('#acc-phone').value.trim() || null,
+          email: root.querySelector('#acc-email').value.trim() || null,
+          role: root.querySelector('#acc-role').value,
+        }, editorOpId);
+        editor.hidden = true;
+        showTempPasswordBanner(res.account.username, res.temporaryPassword, res.message);
+        await load(0);
       }
-      form.hidden = true; await load();
-    } catch (error) { showError(root, error); }
+    } catch (err) {
+      if (err.status === 400 || err.status === 409) editorOpId = newOperationId();
+      showErr(formErr, err);
+    } finally {
+      saveBtn.disabled = false;
+    }
   });
-  await load();
-}
 
-function todayValue(date) {
-  const offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
-}
-
-export async function renderReportPage(root, auth) {
-  renderShell(root, auth, pageLayout('Báo cáo quản trị',
-    'Doanh thu, hóa đơn và sản phẩm bán chạy chỉ tính các hóa đơn COMPLETED.', `
-    <form class="data-filter data-filter--dates" id="report-filter">
-      <label>Từ ngày<input name="fromDate" type="date" required></label><label>Đến ngày<input name="toDate" type="date" required></label>
-      <button class="button button--primary">Xem báo cáo</button></form>
-    <section class="report-summary" aria-label="Tổng hợp báo cáo">
-      <article class="report-card"><span>Doanh thu</span><strong id="report-revenue">—</strong></article>
-      <article class="report-card"><span>Số hóa đơn</span><strong id="report-invoices">—</strong></article>
-      <article class="report-card"><span>Số mặt hàng</span><strong id="report-stock">—</strong></article>
-    </section>
-    <div class="report-grid">
-      <section class="data-panel"><div class="panel-heading"><div><h3>Sản phẩm bán chạy</h3><p>Xếp theo tổng số lượng bán</p></div></div>
-        <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Hạng</th><th>Mã</th><th>Sản phẩm</th><th>Đã bán</th></tr></thead><tbody id="top-product-rows"></tbody></table></div></section>
-      <section class="data-panel"><div class="panel-heading"><div><h3>Báo cáo tồn kho</h3><p>Số lượng hiện tại trong hệ thống</p></div></div>
-        <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Tồn</th></tr></thead><tbody id="report-inventory-rows"></tbody></table></div></section>
-    </div>`), { active: 'Báo cáo' });
-
-  const filter = root.querySelector('#report-filter');
-  const now = new Date();
-  filter.elements.toDate.value = todayValue(now);
-  filter.elements.fromDate.value = todayValue(new Date(now.getFullYear(), now.getMonth(), 1));
-  const load = async () => {
-    clearError(root);
+  root.querySelector('#acc-role-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const arErr = root.querySelector('#ar-err');
+    arErr.hidden = true;
     try {
-      const fromDate = filter.elements.fromDate.value;
-      const toDate = filter.elements.toDate.value;
-      const [summary, topProducts, inventory] = await Promise.all([
-        getReportSummary(fromDate, toDate), getTopProducts(fromDate, toDate), getInventoryReport({ size: 100 }),
-      ]);
-      const remainingInventory = inventory.totalPages > 1
-        ? await Promise.all(Array.from({ length: inventory.totalPages - 1 }, (_, index) =>
-          getInventoryReport({ page: index + 1, size: 100 }))) : [];
-      const inventoryItems = [inventory, ...remainingInventory].flatMap((page) => page.content);
-      root.querySelector('#report-revenue').textContent = money(summary.totalRevenue);
-      root.querySelector('#report-invoices').textContent = summary.invoiceCount.toLocaleString('vi-VN');
-      root.querySelector('#report-stock').textContent = inventory.totalElements.toLocaleString('vi-VN');
-      root.querySelector('#top-product-rows').innerHTML = topProducts.length ? topProducts.map((item, index) =>
-        `<tr><td>${index + 1}</td><td><strong>${esc(item.productCode)}</strong></td><td>${renderProductMedia(item.imageUrl, item.productName, '', 'sm')}</td><td>${item.totalQuantity.toLocaleString('vi-VN')}</td></tr>`).join('')
-        : '<tr><td class="empty-cell" colspan="4">Không có sản phẩm bán trong khoảng đã chọn.</td></tr>';
-      root.querySelector('#report-inventory-rows').innerHTML = inventoryItems.length ? inventoryItems.map((item) =>
-        `<tr><td><strong>${esc(item.productCode)}</strong></td><td>${renderProductMedia(item.imageUrl, item.productName, '', 'sm')}</td><td>${item.stockQuantity.toLocaleString('vi-VN')}</td></tr>`).join('')
-        : '<tr><td class="empty-cell" colspan="3">Chưa có dữ liệu tồn kho.</td></tr>';
-    } catch (error) { showError(root, error); }
+      const updated = await updateAccountRole(Number(root.querySelector('#ar-id').value), {
+        role: root.querySelector('#ar-role').value,
+        rowVersion: Number(root.querySelector('#ar-rv').value),
+      }, roleOpId);
+      roleEditor.hidden = true;
+      notice.textContent = `Đã cập nhật vai trò của "${updated.username}" sang ${displayRole(updated.role)}.`;
+      notice.hidden = false;
+      await load(currentPage);
+    } catch (err) {
+      if (err.status === 400 || err.status === 409) roleOpId = newOperationId();
+      showErr(arErr, err);
+    }
+  });
+
+  await load(0);
+}
+
+// ── 2. Báo cáo quản trị (Hình 3.19: 3 Tab độc lập) ──
+export async function renderReportPage(root, auth) {
+  const today = todayVnIso();
+  const monthStart = `${today.slice(0, 7)}-01`;
+
+  renderShell(root, auth, `
+    <div class="admin-page__heading">
+      <div><h2>Báo cáo quản trị</h2><p>Số liệu doanh thu và bán chạy tính trên hóa đơn hoàn tất theo giờ Việt Nam; tồn kho phản ánh số lượng hiện tại.</p></div>
+    </div>
+
+    <div class="tabs-bar" role="tablist">
+      <button type="button" class="tab-btn is-active" data-tab="revenue">1. Doanh thu &amp; Số hóa đơn</button>
+      <button type="button" class="tab-btn" data-tab="top">2. Sản phẩm bán chạy</button>
+      <button type="button" class="tab-btn" data-tab="inventory">3. Tồn kho hiện tại</button>
+    </div>
+
+    <section id="tab-revenue">
+      <form class="data-filter data-filter--dates" id="rev-filter" style="grid-template-columns:180px 180px auto">
+        <label>Từ ngày<input id="rev-from" type="date" value="${monthStart}" required /></label>
+        <label>Đến ngày<input id="rev-to" type="date" value="${today}" required /></label>
+        <button class="button button--primary" type="submit">Xem doanh thu</button>
+      </form>
+      <div class="form-alert" id="rev-err" hidden></div>
+      <div id="rev-result"></div>
+    </section>
+
+    <section id="tab-top" hidden>
+      <form class="data-filter data-filter--dates" id="top-filter" style="grid-template-columns:180px 180px 140px auto">
+        <label>Từ ngày<input id="top-from" type="date" value="${monthStart}" required /></label>
+        <label>Đến ngày<input id="top-to" type="date" value="${today}" required /></label>
+        <label>Số sản phẩm (N)<input id="top-limit" type="number" min="1" max="100" value="10" required /></label>
+        <button class="button button--primary" type="submit">Xem bán chạy</button>
+      </form>
+      <div class="form-alert" id="top-err" hidden></div>
+      <div class="data-panel" id="top-result"></div>
+    </section>
+
+    <section id="tab-inventory" hidden>
+      <form class="data-filter" id="rinv-filter" style="grid-template-columns:1fr 220px auto">
+        <input id="rinv-q" placeholder="Tìm theo mã hoặc tên sản phẩm…" />
+        <select id="rinv-alert">
+          <option value="">Tất cả mức cảnh báo</option>
+          <option value="OUT_OF_STOCK">Hết hàng (= 0)</option>
+          <option value="LOW_STOCK">Sắp hết (1–10)</option>
+          <option value="NORMAL">Bình thường (&gt; 10)</option>
+          <option value="ANOMALY">Bất thường (&lt; 0)</option>
+        </select>
+        <button class="button button--primary" type="submit">Xem tồn hiện tại</button>
+      </form>
+      <div class="form-alert" id="rinv-err" hidden></div>
+      <div class="data-panel" id="rinv-result"></div>
+    </section>
+  `, { active: 'Báo cáo', eyebrow: 'Thống kê Quản trị' });
+
+  const tabBtns = root.querySelectorAll('.tab-btn');
+  const sections = {
+    revenue: root.querySelector('#tab-revenue'),
+    top: root.querySelector('#tab-top'),
+    inventory: root.querySelector('#tab-inventory'),
   };
-  filter.addEventListener('submit', (event) => { event.preventDefault(); load(); });
-  await load();
+
+  async function loadRevenue() {
+    const err = root.querySelector('#rev-err');
+    const out = root.querySelector('#rev-result');
+    err.hidden = true;
+    try {
+      const data = await getReportSummary(root.querySelector('#rev-from').value, root.querySelector('#rev-to').value);
+      out.innerHTML = `
+        <p style="color:#647188;font-size:.78rem">Kỳ: <strong>${formatDateOnly(data.fromDate)}</strong> – <strong>${formatDateOnly(data.toDate)}</strong> · Truy xuất lúc: <strong>${formatDateTime(data.retrievedAt)}</strong></p>
+        ${!data.hasData ? '<div class="notice-box notice-box--info">Không có hóa đơn hoàn tất nào trong khoảng ngày đã chọn.</div>' : ''}
+        <div class="report-summary" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr))">
+          <div class="report-card"><span>Tổng doanh thu (hóa đơn COMPLETED)</span><strong>${formatCurrency(data.totalRevenue)}</strong></div>
+          <div class="report-card"><span>Số hóa đơn hoàn tất (gồm cả hóa đơn 0 ₫)</span><strong>${formatNumber(data.invoiceCount)}</strong></div>
+        </div>`;
+    } catch (e) {
+      out.innerHTML = '';
+      showErr(err, e);
+    }
+  }
+
+  async function loadTop() {
+    const err = root.querySelector('#top-err');
+    const out = root.querySelector('#top-result');
+    err.hidden = true;
+    try {
+      const data = await getTopProducts(
+        root.querySelector('#top-from').value,
+        root.querySelector('#top-to').value,
+        Number(root.querySelector('#top-limit').value || 10),
+      );
+      const rows = data.items || [];
+      out.innerHTML = `
+        <div style="padding:14px 18px;border-bottom:1px solid #edf1f6;color:#647188;font-size:.76rem">
+          Kỳ: <strong>${formatDateOnly(data.fromDate)}</strong> – <strong>${formatDateOnly(data.toDate)}</strong> · Giới hạn: <strong>${data.limit}</strong> · Truy xuất lúc: <strong>${formatDateTime(data.retrievedAt)}</strong>
+        </div>
+        ${!rows.length ? '<div class="empty-state">Không có sản phẩm nào bán ra trong kỳ đã chọn.</div>' : `
+          <table class="data-table">
+            <thead><tr><th>Hạng</th><th>Mã SP</th><th>Tên sản phẩm</th><th>Đơn vị tính</th><th>Tổng lượng bán</th></tr></thead>
+            <tbody>
+              ${rows.map((p) => `
+                <tr>
+                  <td><strong>#${p.rank}</strong></td>
+                  <td><span class="mono-code">${escapeHtml(p.productCode)}</span></td>
+                  <td>${escapeHtml(p.productName)}</td>
+                  <td>${escapeHtml(p.unit)}</td>
+                  <td><strong>${formatNumber(p.totalQuantity)}</strong></td>
+                </tr>`).join('')}
+            </tbody>
+          </table>`}`;
+    } catch (e) {
+      out.innerHTML = '';
+      showErr(err, e);
+    }
+  }
+
+  async function loadInvReport(page = 0) {
+    const err = root.querySelector('#rinv-err');
+    const out = root.querySelector('#rinv-result');
+    err.hidden = true;
+    try {
+      const data = await getInventoryReport({
+        query: root.querySelector('#rinv-q').value.trim(),
+        alertLevel: root.querySelector('#rinv-alert').value,
+        page,
+        size: 20,
+      });
+      const rows = data.page?.content || [];
+      out.innerHTML = `
+        <div style="padding:14px 18px;border-bottom:1px solid #edf1f6;color:#647188;font-size:.76rem">
+          Báo cáo tồn kho hiện tại · Thời điểm truy xuất: <strong>${formatDateTime(data.retrievedAt)}</strong>
+          ${data.hasAnomaly ? ` · <span class="badge badge--danger">Phát hiện ${data.anomalyCount} sản phẩm tồn bất thường</span>` : ''}
+        </div>
+        ${!rows.length ? '<div class="empty-state">Không có dữ liệu tồn kho phù hợp bộ lọc.</div>' : `
+          <table class="data-table">
+            <thead><tr><th>Mã SP</th><th>Tên sản phẩm</th><th>ĐVT</th><th>Tồn hiện tại</th><th>Trạng thái SP</th><th>Cảnh báo</th></tr></thead>
+            <tbody>
+              ${rows.map((r) => `
+                <tr>
+                  <td><span class="mono-code">${escapeHtml(r.code)}</span></td>
+                  <td><strong>${escapeHtml(r.name)}</strong></td>
+                  <td>${escapeHtml(r.unit)}</td>
+                  <td><strong>${r.stockQuantity}</strong></td>
+                  <td>${r.status === 'ACTIVE' ? 'Đang kinh doanh' : 'Ngừng bán'}</td>
+                  <td>${stockAlertBadge(r.stockQuantity, r.alertLevel)}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+          ${renderPaginationHtml(data.page, 'rinv')}`}`;
+      bindPagination(out, (p) => loadInvReport(p));
+    } catch (e) {
+      out.innerHTML = '';
+      showErr(err, e);
+    }
+  }
+
+  tabBtns.forEach((btn) => btn.addEventListener('click', () => {
+    const key = btn.dataset.tab;
+    tabBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+    Object.entries(sections).forEach(([k, sec]) => { sec.hidden = k !== key; });
+    if (key === 'revenue') loadRevenue();
+    else if (key === 'top') loadTop();
+    else loadInvReport(0);
+  }));
+
+  root.querySelector('#rev-filter').addEventListener('submit', (e) => { e.preventDefault(); loadRevenue(); });
+  root.querySelector('#top-filter').addEventListener('submit', (e) => { e.preventDefault(); loadTop(); });
+  root.querySelector('#rinv-filter').addEventListener('submit', (e) => { e.preventDefault(); loadInvReport(0); });
+
+  await loadRevenue();
 }

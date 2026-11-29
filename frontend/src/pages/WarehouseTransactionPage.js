@@ -1,198 +1,194 @@
 import {
-  ApiError,
-  listStockTransactions,
-  listWarehouseProducts,
+  listStockMovements, listWarehouseOperations, lookupWarehouseOperation,
 } from '../api/client.js';
 import { renderWarehouseShell } from '../components/WarehouseShell.js';
-import { escapeHtml, formatDateTime } from '../utils/format.js';
-import { renderProductMedia } from '../utils/productImage.js';
-
-function txTypeLabel(type) {
-  const map = {
-    INBOUND: 'Nhập kho (INBOUND)',
-    OUTBOUND: 'Xuất kho (OUTBOUND)',
-    ADJUSTMENT: 'Kiểm kê / Điều chỉnh (ADJUSTMENT)',
-    SALE: 'Xuất bán hàng POS (SALE)',
-  };
-  return map[type] || type || '—';
-}
-
-function txTypeBadge(type) {
-  if (type === 'INBOUND') {
-    return `<span class="data-status is-active">${escapeHtml(txTypeLabel(type))}</span>`;
-  }
-  if (type === 'OUTBOUND' || type === 'SALE') {
-    return `<span class="data-status is-inactive">${escapeHtml(txTypeLabel(type))}</span>`;
-  }
-  return `<span class="data-status" style="background:#eef2ff;color:#4338ca;border-color:#c7d2fe;">${escapeHtml(txTypeLabel(type))}</span>`;
-}
+import {
+  bindPagination, escapeHtml, formatDateTime, movementTypeLabel, renderPaginationHtml,
+} from '../utils/format.js';
 
 export async function renderWarehouseTransactionPage(root, auth) {
+  const initialOpId = new URLSearchParams(window.location.search).get('op') || '';
+
   renderWarehouseShell(root, auth, `
-    <section class="admin-page">
-      <header class="admin-page__heading">
-        <div>
-          <h2>Lịch sử Biến động Tồn kho</h2>
-          
-        </div>
-        <div style="display:flex;gap:8px;">
-          <a class="button button--ghost" href="/warehouse/inventory" data-link>Kiểm kê & Xuất kho</a>
-          <a class="button button--primary" href="/warehouse/receipts" data-link>+ Lập phiếu nhập</a>
-        </div>
-      </header>
-
-      <div class="form-alert" id="wh-tx-error" role="alert" hidden></div>
-
-      <form class="data-filter" id="wh-tx-filter" style="grid-template-columns:minmax(200px,1fr) 210px 190px 150px 150px auto auto;">
-        <input name="query" placeholder="Tìm mã SP, tên SP hoặc ghi chú...">
-        <select name="productId" id="wh-tx-product-select">
-          <option value="">Tất cả sản phẩm</option>
-        </select>
-        <select name="transactionType">
-          <option value="">Mọi loại biến động</option>
-          <option value="INBOUND">INBOUND (Nhập kho)</option>
-          <option value="OUTBOUND">OUTBOUND (Xuất kho)</option>
-          <option value="ADJUSTMENT">ADJUSTMENT (Kiểm kê)</option>
-          <option value="SALE">SALE (Xuất bán POS)</option>
-        </select>
-        <label>Từ ngày<input name="fromDate" type="date"></label>
-        <label>Đến ngày<input name="toDate" type="date"></label>
-        <button class="button button--ghost" type="submit">Tra cứu</button>
-        <button class="button button--ghost" type="button" id="wh-tx-reset">Đặt lại</button>
-      </form>
-
-      <div class="data-panel">
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Mã GD</th>
-                <th>Thời gian ghi nhận</th>
-                <th>Loại biến động</th>
-                <th>Mã SP</th>
-                <th>Tên sản phẩm</th>
-                <th>Số lượng biến động</th>
-                <th>Chứng từ tham chiếu</th>
-                <th>Người thực hiện</th>
-                <th>Lý do / Ghi chú</th>
-              </tr>
-            </thead>
-            <tbody id="wh-tx-rows">
-              <tr><td class="empty-cell" colspan="9">Đang tải lịch sử biến động tồn kho...</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="data-count" id="wh-tx-count"></p>
+    <div class="admin-page__heading">
+      <div>
+        <h2>Lịch sử biến động &amp; Xác minh yêu cầu kho</h2>
+        <p>Lịch sử biến động chỉ đọc (UC-KHO06) và công cụ xác minh kết quả yêu cầu kho sau mất kết nối (UC-KHO07).</p>
       </div>
+      <div style="display:flex;gap:8px">
+        <a class="button button--ghost button--sm" href="/warehouse/audit" data-link>Kiểm kê &amp; Điều chỉnh</a>
+        <a class="button button--primary button--sm" href="/warehouse/receipts" data-link>Phiếu nhập hàng</a>
+      </div>
+    </div>
+
+    <section class="data-editor" style="margin-bottom:20px">
+      <h3 style="margin:0 0 10px">Xác minh kết quả yêu cầu kho (UC-KHO07)</h3>
+      <form id="op-lookup-form" style="display:flex;gap:10px;flex-wrap:wrap">
+        <input id="op-id-input" value="${escapeHtml(initialOpId)}" placeholder="Nhập mã yêu cầu thao tác (UUID)…" style="flex:1;min-width:260px" />
+        <button type="submit" class="button button--primary button--sm">Kiểm tra kết quả yêu cầu</button>
+        <button type="button" class="button button--ghost button--sm" id="op-recent-toggle">Xem yêu cầu gần đây</button>
+      </form>
+      <div class="form-alert" id="op-err" hidden style="margin-top:10px"></div>
+      <div id="op-result-box" hidden style="margin-top:14px"></div>
+      <div id="op-recent-box" hidden style="margin-top:14px"></div>
     </section>
-  `, { active: 'Lịch sử biến động' });
 
-  const errorEl = root.querySelector('#wh-tx-error');
-  const filterForm = root.querySelector('#wh-tx-filter');
-  const productSelect = root.querySelector('#wh-tx-product-select');
-  const rowsEl = root.querySelector('#wh-tx-rows');
-  const countEl = root.querySelector('#wh-tx-count');
+    <form class="data-filter" id="wh-tx-filter">
+      <input id="tx-q" placeholder="Tìm mã SP, tên SP hoặc mã thao tác…" />
+      <select id="tx-type">
+        <option value="">Tất cả loại biến động</option>
+        <option value="IMPORT">Nhập kho (IMPORT)</option>
+        <option value="EXPORT">Xuất kho (EXPORT)</option>
+        <option value="SALE">Xuất bán (SALE)</option>
+        <option value="ADJUSTMENT">Điều chỉnh kiểm kê (ADJUSTMENT)</option>
+      </select>
+      <input id="tx-from" type="date" title="Từ ngày (VN)" />
+      <input id="tx-to" type="date" title="Đến ngày (VN)" />
+      <button type="submit" class="button button--ghost">Tra cứu</button>
+      <button type="button" class="button button--ghost" id="tx-reset">Tất cả</button>
+    </form>
 
-  const showError = (err) => {
-    errorEl.textContent = err instanceof ApiError ? err.message : String(err?.message || err || 'Không thể tải lịch sử biến động.');
-    errorEl.hidden = false;
-  };
+    <div class="form-alert" id="tx-err" role="alert" hidden></div>
+    <div class="data-panel"><div id="tx-wrap"></div></div>
+  `, { active: 'Lịch sử & Đối soát kho', eyebrow: 'Nhân Viên Kho' });
 
-  const clearError = () => {
-    errorEl.hidden = true;
-  };
+  const opErr = root.querySelector('#op-err');
+  const opResultBox = root.querySelector('#op-result-box');
+  const opRecentBox = root.querySelector('#op-recent-box');
+  const txErr = root.querySelector('#tx-err');
+  const txWrap = root.querySelector('#tx-wrap');
 
-  const loadProductsForFilter = async () => {
+  async function lookupOp(opId) {
+    opErr.hidden = true;
+    opResultBox.hidden = false;
+    opResultBox.innerHTML = '<div class="empty-state">Đang kiểm tra kết quả yêu cầu…</div>';
     try {
-      const data = await listWarehouseProducts({ size: 200 });
-      const list = data.content || [];
-      productSelect.innerHTML = `
-        <option value="">Tất cả sản phẩm</option>
-        ${list.map((p) => `
-          <option value="${p.id}">${escapeHtml(p.productCode)} — ${escapeHtml(p.productName)}</option>
-        `).join('')}
-      `;
-    } catch {
-      // Non-blocking filter enhancement
+      const res = await lookupWarehouseOperation(opId);
+      const cls = res.status === 'SUCCEEDED'
+        ? 'notice-box--success'
+        : (res.status === 'FAILED_NO_COMMIT' ? 'notice-box--info' : 'notice-box--warn');
+      opResultBox.innerHTML = `
+        <div class="notice-box ${cls}">
+          <strong>Trạng thái: ${escapeHtml(res.status)}</strong> (${escapeHtml(res.operationType)})<br/>
+          ${escapeHtml(res.guidance)}<br/>
+          <small>Người gửi: ${escapeHtml(res.actorName)} · Tiếp nhận: ${formatDateTime(res.createdAt)} · Cập nhật: ${formatDateTime(res.updatedAt)}${res.errorCode ? ` · Mã lỗi: ${escapeHtml(res.errorCode)}` : ''}</small>
+        </div>
+        ${res.receipt ? `<p style="font-size:.78rem">Phiếu nhập liên quan: <span class="mono-code">${escapeHtml(res.receipt.receiptCode)}</span> (${escapeHtml(res.receipt.status)})</p>` : ''}
+        ${(res.movements || []).length ? `
+          <table class="data-table">
+            <thead><tr><th>Mã SP</th><th>Loại</th><th>Biến động</th><th>Tồn trước → sau</th><th>Mốc</th></tr></thead>
+            <tbody>
+              ${res.movements.map((m) => `
+                <tr>
+                  <td><span class="mono-code">${escapeHtml(m.productCode)}</span></td>
+                  <td>${movementTypeLabel(m.movementType)}</td>
+                  <td><strong>${m.quantityChange > 0 ? `+${m.quantityChange}` : m.quantityChange}</strong></td>
+                  <td>${m.stockBefore} → <strong>${m.stockAfter}</strong></td>
+                  <td>v${m.stockVersionAfter}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>` : ''}`;
+    } catch (e) {
+      opResultBox.hidden = true;
+      opErr.textContent = e.message;
+      opErr.hidden = false;
     }
-  };
+  }
 
-  const loadTransactions = async () => {
-    clearError();
-    const query = filterForm.elements.query.value.trim();
-    const productId = filterForm.elements.productId.value;
-    const transactionType = filterForm.elements.transactionType.value;
-    const fromDate = filterForm.elements.fromDate.value;
-    const toDate = filterForm.elements.toDate.value;
+  root.querySelector('#op-lookup-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = root.querySelector('#op-id-input').value.trim();
+    if (id) lookupOp(id);
+  });
 
-    if (fromDate && toDate && fromDate > toDate) {
-      showError('Từ ngày không được lớn hơn đến ngày.');
-      return;
-    }
-
+  root.querySelector('#op-recent-toggle').addEventListener('click', async () => {
+    opRecentBox.hidden = !opRecentBox.hidden;
+    if (opRecentBox.hidden) return;
+    opRecentBox.innerHTML = '<div class="empty-state">Đang tải yêu cầu kho gần đây…</div>';
     try {
-      const data = await listStockTransactions({
-        query,
-        productId,
-        transactionType,
-        fromDate,
-        toDate,
-        size: 100,
+      const res = await listWarehouseOperations({ page: 0, size: 10 });
+      const rows = res.content || [];
+      if (!rows.length) {
+        opRecentBox.innerHTML = '<div class="empty-state">Chưa có yêu cầu thao tác kho nào.</div>';
+        return;
+      }
+      opRecentBox.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Mã yêu cầu</th><th>Loại</th><th>Trạng thái</th><th>Thời gian</th><th></th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `
+              <tr>
+                <td><span class="mono-code">${escapeHtml(r.operationRequestId)}</span></td>
+                <td>${escapeHtml(r.operationType)}</td>
+                <td><strong>${escapeHtml(r.status)}</strong></td>
+                <td>${formatDateTime(r.createdAt)}</td>
+                <td><button type="button" class="table-action" data-pick-op="${escapeHtml(r.operationRequestId)}">Xem</button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+      opRecentBox.querySelectorAll('[data-pick-op]').forEach((b) => b.addEventListener('click', () => {
+        root.querySelector('#op-id-input').value = b.dataset.pickOp;
+        lookupOp(b.dataset.pickOp);
+      }));
+    } catch (e) {
+      opRecentBox.innerHTML = '';
+      opErr.textContent = e.message;
+      opErr.hidden = false;
+    }
+  });
+
+  async function loadMovements(page = 0) {
+    txErr.hidden = true;
+    txWrap.innerHTML = '<div class="empty-state">Đang tải lịch sử biến động kho…</div>';
+    try {
+      const res = await listStockMovements({
+        query: root.querySelector('#tx-q').value.trim(),
+        movementType: root.querySelector('#tx-type').value,
+        fromDate: root.querySelector('#tx-from').value,
+        toDate: root.querySelector('#tx-to').value,
+        page,
+        size: 20,
       });
-      const list = data.content || [];
-      countEl.textContent = `${(data.totalElements ?? list.length).toLocaleString('vi-VN')} bản ghi biến động tồn kho`;
-
-      rowsEl.innerHTML = list.length ? list.map((tx) => {
-        const change = Number(tx.quantityChange ?? tx.quantity ?? 0);
-        const sign = change > 0 ? `+${change}` : String(change);
-        const color = change > 0 ? '#087b72'
-          : change < 0 ? '#b42318'
-            : '#4338ca';
-        const stockTransition = (tx.quantityBefore !== undefined && tx.quantityAfter !== undefined)
-          ? `<br><small>Tồn: ${tx.quantityBefore} → ${tx.quantityAfter}</small>`
-          : '';
-        let refHtml = '—';
-        if (tx.receiptCode) {
-          refHtml = `Phiếu nhập<br><small><strong>#${escapeHtml(tx.receiptCode)}</strong></small>`;
-        } else if (tx.orderCode) {
-          refHtml = `Đơn bán hàng<br><small><strong>#${escapeHtml(tx.orderCode)}</strong></small>`;
-        } else if (tx.transactionType === 'OUTBOUND') {
-          refHtml = 'Xuất kho nội bộ';
-        } else if (tx.transactionType === 'ADJUSTMENT') {
-          refHtml = 'Kiểm kê kho';
-        }
-        return `
-          <tr>
-            <td><strong>#${tx.id}</strong></td>
-            <td>${formatDateTime(tx.transactionDate)}</td>
-            <td>${txTypeBadge(tx.transactionType)}</td>
-            <td><strong>${escapeHtml(tx.productCode)}</strong></td>
-            <td>${renderProductMedia(tx.productImageUrl, tx.productName, '', 'sm')}</td>
-            <td><strong style="color:${color};font-size:0.9rem;">${escapeHtml(sign)}</strong>${stockTransition}</td>
-            <td>${refHtml}</td>
-            <td>${escapeHtml(tx.createdBy || '—')}</td>
-            <td>${escapeHtml(tx.reason || tx.note || '—')}</td>
-          </tr>
-        `;
-      }).join('') : '<tr><td class="empty-cell" colspan="9">Không có giao dịch biến động phù hợp với bộ lọc.</td></tr>';
-    } catch (error) {
-      showError(error);
+      const rows = res.content || [];
+      if (!rows.length) {
+        txWrap.innerHTML = '<div class="empty-state">Không có biến động tồn kho nào phù hợp bộ lọc.</div>';
+        return;
+      }
+      txWrap.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Thời gian (VN)</th><th>Sản phẩm</th><th>Loại</th><th>Tồn trước</th><th>Biến động</th><th>Tồn sau</th><th>Chứng từ / Lý do</th><th>Người thực hiện</th></tr></thead>
+          <tbody>
+            ${rows.map((m) => `
+              <tr>
+                <td>${formatDateTime(m.createdAt)}</td>
+                <td><span class="mono-code">${escapeHtml(m.productCode)}</span> ${escapeHtml(m.productName)}${m.productStatus === 'INACTIVE' ? ' <small>(Ngừng bán)</small>' : ''}</td>
+                <td>${movementTypeLabel(m.movementType)}</td>
+                <td>${m.stockBefore}</td>
+                <td><strong>${m.quantityChange > 0 ? `+${m.quantityChange}` : m.quantityChange}</strong></td>
+                <td><strong>${m.stockAfter}</strong> <small>(v${m.stockVersionAfter})</small>${m.formulaAnomaly ? ' <span class="badge badge--danger">Bất thường công thức</span>' : ''}</td>
+                <td><small>${escapeHtml(m.receiptCode || m.orderCode || m.reason || '—')}<br/>Op: <span class="mono-code">${escapeHtml(m.operationRequestId)}</span></small></td>
+                <td>${escapeHtml(m.performedByName)}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        ${renderPaginationHtml(res, 'whtx')}`;
+      bindPagination(txWrap, (p) => loadMovements(p));
+    } catch (e) {
+      txWrap.innerHTML = '';
+      txErr.textContent = e.message;
+      txErr.hidden = false;
     }
-  };
+  }
 
-  filterForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    loadTransactions();
+  root.querySelector('#wh-tx-filter').addEventListener('submit', (e) => { e.preventDefault(); loadMovements(0); });
+  root.querySelector('#tx-reset').addEventListener('click', () => {
+    root.querySelector('#tx-q').value = '';
+    root.querySelector('#tx-type').value = '';
+    root.querySelector('#tx-from').value = '';
+    root.querySelector('#tx-to').value = '';
+    loadMovements(0);
   });
 
-  root.querySelector('#wh-tx-reset').addEventListener('click', () => {
-    filterForm.elements.query.value = '';
-    filterForm.elements.productId.value = '';
-    filterForm.elements.transactionType.value = '';
-    filterForm.elements.fromDate.value = '';
-    filterForm.elements.toDate.value = '';
-    loadTransactions();
-  });
-
-  await Promise.all([loadProductsForFilter(), loadTransactions()]);
+  if (initialOpId) await lookupOp(initialOpId);
+  await loadMovements(0);
 }

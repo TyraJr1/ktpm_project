@@ -1,10 +1,10 @@
 package com.ktpm.salesmanagement.service;
 
-import com.ktpm.salesmanagement.dto.request.CustomerRequest;
+import com.ktpm.salesmanagement.dto.request.CustomerCreateRequest;
+import com.ktpm.salesmanagement.dto.request.CustomerUpdateRequest;
 import com.ktpm.salesmanagement.dto.response.CustomerPurchaseHistoryItemResponse;
 import com.ktpm.salesmanagement.dto.response.CustomerResponse;
 import com.ktpm.salesmanagement.dto.response.PageResponse;
-import java.util.List;
 import org.springframework.data.domain.Pageable;
 
 public interface SalesCustomerService {
@@ -13,9 +13,9 @@ public interface SalesCustomerService {
 
     CustomerResponse getCustomer(Long id);
 
-    CustomerResponse createCustomer(CustomerRequest request);
+    CustomerResponse createCustomer(CustomerCreateRequest request, Long actorId);
 
-    CustomerResponse updateCustomer(Long id, CustomerRequest request);
+    CustomerResponse updateCustomer(Long id, CustomerUpdateRequest request, Long actorId);
 
-    List<CustomerPurchaseHistoryItemResponse> getPurchaseHistory(Long customerId);
+    PageResponse<CustomerPurchaseHistoryItemResponse> getPurchaseHistory(Long customerId, Pageable pageable);
 }

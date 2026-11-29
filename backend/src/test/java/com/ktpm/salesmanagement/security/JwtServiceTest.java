@@ -9,6 +9,7 @@ import io.jsonwebtoken.JwtException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class JwtServiceTest {
@@ -17,28 +18,34 @@ class JwtServiceTest {
     private static final Instant NOW = Instant.parse("2026-01-01T00:00:00Z");
 
     @Test
-    void validJwtContainsIdentityUsernameRoleIssuedAtAndExpiration() {
+    void validJwtContainsSessionIdentityRoleAuthVersionAndTempPasswordFlag() {
         JwtService service = service(SECRET_A, 60_000, NOW);
-        var claims = service.parseAndValidate(service.generateToken(principal()));
+        String sid = UUID.randomUUID().toString();
+        var claims = service.parseAndValidate(service.generateToken(principal(sid, true), sid, NOW.plusSeconds(60)));
 
         assertThat(claims.getSubject()).isEqualTo("10");
+        assertThat(claims.get("sid", String.class)).isEqualTo(sid);
         assertThat(claims.get("userId", Long.class)).isEqualTo(10L);
         assertThat(claims.get("username", String.class)).isEqualTo("admin01");
-        assertThat(claims.get("role", String.class)).isEqualTo("ADMIN");
+        assertThat(claims.get("role", String.class)).isEqualTo("MANAGER");
+        assertThat(claims.get("ver", Long.class)).isEqualTo(3L);
+        assertThat(claims.get("mcp", Boolean.class)).isTrue();
         assertThat(claims.getIssuedAt()).isNotNull();
         assertThat(claims.getExpiration()).isAfter(claims.getIssuedAt());
     }
 
     @Test
     void jwtWithWrongSignatureIsRejected() {
-        String token = service(SECRET_A, 60_000, NOW).generateToken(principal());
+        String sid = UUID.randomUUID().toString();
+        String token = service(SECRET_A, 60_000, NOW).generateToken(principal(sid, false));
         assertThatThrownBy(() -> service(SECRET_B, 60_000, NOW).parseAndValidate(token))
                 .isInstanceOf(JwtException.class);
     }
 
     @Test
     void expiredJwtIsRejected() {
-        String token = service(SECRET_A, 1_000, NOW).generateToken(principal());
+        String sid = UUID.randomUUID().toString();
+        String token = service(SECRET_A, 1_000, NOW).generateToken(principal(sid, false));
         JwtService later = service(SECRET_A, 1_000, NOW.plusSeconds(10));
         assertThatThrownBy(() -> later.parseAndValidate(token))
                 .isInstanceOf(ExpiredJwtException.class);
@@ -48,14 +55,16 @@ class JwtServiceTest {
         return new JwtService(new JwtProperties(secret, expiration), Clock.fixed(now, ZoneOffset.UTC));
     }
 
-    private static CustomUserPrincipal principal() {
+    private static CustomUserPrincipal principal(String sessionId, boolean mustChangePassword) {
         User user = new User();
         user.setId(10L);
         user.setUsername("admin01");
         user.setPasswordHash("unused-hash");
-        user.setFullName("Admin Demo");
-        user.setRole("ADMIN");
+        user.setFullName("Manager Demo");
+        user.setRole("MANAGER");
         user.setStatus("ACTIVE");
-        return CustomUserPrincipal.from(user);
+        user.setAuthVersion(3L);
+        user.setMustChangePassword(mustChangePassword);
+        return CustomUserPrincipal.from(user, sessionId);
     }
 }

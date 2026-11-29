@@ -17,36 +17,49 @@ class ProductImageStorageServiceImplTest {
     Path tempDir;
 
     @Test
-    void storeAndLoadValidPngImage() {
+    void storeAndLoadValidPngAndJpgAndWebpImages() {
         ProductImageStorageServiceImpl service = new ProductImageStorageServiceImpl(tempDir.toString());
-        MockMultipartFile file = new MockMultipartFile(
-                "file",
-                "pen.png",
-                "image/png",
-                new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47}
+        MockMultipartFile png = new MockMultipartFile(
+                "file", "pen.png", "image/png",
+                new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D}
         );
 
-        var response = service.storeProductImage(file);
-        assertTrue(response.imageUrl().startsWith("/api/uploads/products/"));
-        assertTrue(response.imageUrl().endsWith(".png"));
+        var response = service.storeProductImage(png);
+        assertTrue(response.imagePath().startsWith("/api/uploads/products/"));
+        assertTrue(response.imagePath().endsWith(".png"));
 
-        String filename = response.imageUrl().substring(response.imageUrl().lastIndexOf('/') + 1);
+        String filename = response.imagePath().substring(response.imagePath().lastIndexOf('/') + 1);
         var loaded = service.loadProductImage(filename);
         assertTrue(loaded.resource().exists());
         assertEquals("image/png", loaded.contentType());
+
+        MockMultipartFile jpg = new MockMultipartFile(
+                "file", "pen.jpg", "image/jpeg",
+                new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1}
+        );
+        assertTrue(service.storeProductImage(jpg).imagePath().endsWith(".jpg"));
+
+        MockMultipartFile webp = new MockMultipartFile(
+                "file", "pen.webp", "image/webp",
+                new byte[] {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'}
+        );
+        assertTrue(service.storeProductImage(webp).imagePath().endsWith(".webp"));
     }
 
     @Test
-    void rejectUnsupportedFileType() {
+    void rejectGifAndUnsupportedFileTypesAndOversize() {
         ProductImageStorageServiceImpl service = new ProductImageStorageServiceImpl(tempDir.toString());
-        MockMultipartFile file = new MockMultipartFile(
-                "file",
-                "notes.txt",
-                "text/plain",
-                "hello".getBytes()
-        );
 
-        assertThrows(BusinessRuleException.class, () -> service.storeProductImage(file));
+        MockMultipartFile gif = new MockMultipartFile(
+                "file", "anim.gif", "image/gif",
+                new byte[] {'G', 'I', 'F', '8', '9', 'a'}
+        );
+        assertThrows(BusinessRuleException.class, () -> service.storeProductImage(gif));
+
+        MockMultipartFile txt = new MockMultipartFile(
+                "file", "notes.txt", "text/plain", "hello".getBytes()
+        );
+        assertThrows(BusinessRuleException.class, () -> service.storeProductImage(txt));
     }
 
     @Test

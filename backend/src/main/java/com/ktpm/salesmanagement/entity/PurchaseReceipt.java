@@ -12,7 +12,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 @Entity
 @Table(name = "purchase_receipts", uniqueConstraints = {
@@ -22,116 +22,65 @@ public class PurchaseReceipt {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(name = "purchase_receipt_id", nullable = false)
+    @Column(name = "id", nullable = false)
     private Long id;
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(
-            name = "supplier_id",
-            nullable = false,
-            foreignKey = @ForeignKey(name = "fk_purchase_receipts_supplier")
-    )
-    private Supplier supplier;
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(
-            name = "created_by",
-            nullable = false,
-            foreignKey = @ForeignKey(name = "fk_purchase_receipts_created_by")
-    )
-    private User createdBy;
 
     @Column(name = "receipt_code", nullable = false, length = 50)
     private String receiptCode;
 
-    @Column(name = "receipt_date", nullable = false)
-    private LocalDateTime receiptDate;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "supplier_id", nullable = false, foreignKey = @ForeignKey(name = "fk_purchase_receipts_supplier"))
+    private Supplier supplier;
 
-    @Column(name = "total_cost", precision = 15, scale = 2)
-    private BigDecimal totalCost;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "created_by", nullable = false, foreignKey = @ForeignKey(name = "fk_purchase_receipts_created_by"))
+    private User createdBy;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "confirmed_by", nullable = true, foreignKey = @ForeignKey(name = "fk_purchase_receipts_confirmed_by"))
+    private User confirmedBy;
+
+    @Column(name = "total_amount", nullable = false, precision = 18, scale = 0)
+    private BigDecimal totalAmount;
 
     @Column(name = "status", nullable = false, length = 20)
-    private String status;
+    private String status = "PENDING";
 
-    @Column(name = "note", length = 500)
-    private String note;
+    @Column(name = "row_version", nullable = false)
+    private Long rowVersion = 0L;
 
-    @Column(name = "created_at")
-    private LocalDateTime createdAt;
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    @Column(name = "confirmed_at")
+    private Instant confirmedAt;
 
     public PurchaseReceipt() {
     }
 
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public Supplier getSupplier() {
-        return supplier;
-    }
-
-    public void setSupplier(Supplier supplier) {
-        this.supplier = supplier;
-    }
-
-    public User getCreatedBy() {
-        return createdBy;
-    }
-
-    public void setCreatedBy(User createdBy) {
-        this.createdBy = createdBy;
-    }
-
-    public String getReceiptCode() {
-        return receiptCode;
-    }
-
-    public void setReceiptCode(String receiptCode) {
-        this.receiptCode = receiptCode;
-    }
-
-    public LocalDateTime getReceiptDate() {
-        return receiptDate;
-    }
-
-    public void setReceiptDate(LocalDateTime receiptDate) {
-        this.receiptDate = receiptDate;
-    }
-
-    public BigDecimal getTotalCost() {
-        return totalCost;
-    }
-
-    public void setTotalCost(BigDecimal totalCost) {
-        this.totalCost = totalCost;
-    }
-
-    public String getStatus() {
-        return status;
-    }
-
-    public void setStatus(String status) {
-        this.status = status;
-    }
-
-    public String getNote() {
-        return note;
-    }
-
-    public void setNote(String note) {
-        this.note = note;
-    }
-
-    public LocalDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public void setCreatedAt(LocalDateTime createdAt) {
-        this.createdAt = createdAt;
-    }
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+    public String getReceiptCode() { return receiptCode; }
+    public void setReceiptCode(String receiptCode) { this.receiptCode = receiptCode; }
+    public Supplier getSupplier() { return supplier; }
+    public void setSupplier(Supplier supplier) { this.supplier = supplier; }
+    public User getCreatedBy() { return createdBy; }
+    public void setCreatedBy(User createdBy) { this.createdBy = createdBy; }
+    public User getConfirmedBy() { return confirmedBy; }
+    public void setConfirmedBy(User confirmedBy) { this.confirmedBy = confirmedBy; }
+    public BigDecimal getTotalAmount() { return totalAmount; }
+    public void setTotalAmount(BigDecimal totalAmount) { this.totalAmount = totalAmount; }
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+    public Long getRowVersion() { return rowVersion; }
+    public void setRowVersion(Long rowVersion) { this.rowVersion = rowVersion; }
+    public Instant getCreatedAt() { return createdAt; }
+    public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+    public Instant getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+    public Instant getConfirmedAt() { return confirmedAt; }
+    public void setConfirmedAt(Instant confirmedAt) { this.confirmedAt = confirmedAt; }
 }
-

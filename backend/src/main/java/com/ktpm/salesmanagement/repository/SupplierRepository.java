@@ -1,25 +1,34 @@
 package com.ktpm.salesmanagement.repository;
 
 import com.ktpm.salesmanagement.entity.Supplier;
-import org.springframework.data.jpa.repository.JpaRepository;
+import jakarta.persistence.LockModeType;
+import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import java.util.Optional;
 
 public interface SupplierRepository extends JpaRepository<Supplier, Long> {
-    Optional<Supplier> findBySupplierCodeIgnoreCase(String supplierCode);
 
-    long countByStatus(String status);
+    Optional<Supplier> findByCodeIgnoreCase(String code);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM Supplier s WHERE s.id = :id")
+    Optional<Supplier> findByIdForUpdate(@Param("id") Long id);
 
     @Query("""
-            select s from Supplier s
-            where (:query is null or lower(s.supplierCode) like lower(concat('%', :query, '%'))
-                    or lower(s.supplierName) like lower(concat('%', :query, '%')))
-              and (:status is null or s.status = :status)
+            SELECT s FROM Supplier s
+            WHERE (:query IS NULL
+                   OR LOWER(s.code) LIKE LOWER(CONCAT('%', :query, '%'))
+                   OR LOWER(s.name) LIKE LOWER(CONCAT('%', :query, '%')))
+              AND (:status IS NULL OR s.status = :status)
+            ORDER BY s.name ASC, s.id ASC
             """)
-    Page<Supplier> search(@Param("query") String query, @Param("status") String status,
-                          Pageable pageable);
+    Page<Supplier> search(
+            @Param("query") String query,
+            @Param("status") String status,
+            Pageable pageable
+    );
 }
-

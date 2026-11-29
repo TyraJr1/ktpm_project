@@ -1,20 +1,25 @@
 package com.ktpm.salesmanagement.dto.response;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 public record ProductResponse(
         Long id,
         Long categoryId,
         String categoryName,
-        String productCode,
-        String productName,
+        String categoryStatus,
+        String code,
+        String name,
+        String unit,
         BigDecimal salePrice,
         Integer stockQuantity,
+        Long stockVersion,
+        String alertLevel,
+        String alertLabel,
+        String imagePath,
         String status,
-        String description,
-        String imageUrl,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        Long rowVersion,
+        Instant createdAt,
+        Instant updatedAt
 ) {
 }

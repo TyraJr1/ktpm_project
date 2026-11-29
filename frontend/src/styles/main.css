@@ -487,6 +487,29 @@ body {
   margin-bottom: 18px; border: 1px solid #e0e6ef; border-radius: 16px; padding: 14px;
   background: rgba(255,255,255,.9); box-shadow: 0 8px 26px rgba(17,39,72,.045);
 }
+#wh-tx-filter {
+  grid-template-columns: minmax(180px, 1.3fr) minmax(150px, 1fr) minmax(150px, 1fr) minmax(135px, 160px) minmax(135px, 160px) auto auto;
+}
+#wh-tx-filter > * {
+  min-width: 0;
+}
+#wh-tx-filter > .button {
+  white-space: nowrap;
+}
+@media (max-width: 1480px) and (min-width: 901px) {
+  #wh-tx-filter {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  #wh-tx-filter > input,
+  #wh-tx-filter > select,
+  #wh-tx-filter > label {
+    grid-column: span 2;
+  }
+  #wh-tx-filter > .button {
+    grid-column: span 1;
+    padding-inline: 12px;
+  }
+}
 .data-table { font-size: .73rem; }
 .data-table th {
   position: sticky; top: 0; z-index: 2; padding: 16px 18px; color: #647188;
@@ -697,4 +720,125 @@ body {
   color: #6b7c8b;
   font-size: .68rem;
   font-weight: 400;
+}
+
+
+/* ── Extensions for Spec Alignment (tabs, badges, steps, pagination, alerts) ── */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: .68rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.badge--ok { color: #087b72; background: #e7f8f5; border-color: #c8eee7; }
+.badge--warn { color: #94500f; background: #fff5e7; border-color: #f0dfc1; }
+.badge--danger { color: #b52d27; background: #fff0ef; border-color: #f3c9c5; }
+.badge--info { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+.badge--neutral { color: #475569; background: #f1f5f9; border-color: #cbd5e1; }
+
+.button--sm { min-height: 36px; padding: 6px 12px; font-size: .74rem; }
+.button--danger { background: #c4322b; color: #fff; border-color: #c4322b; }
+.button--danger:hover { background: #a82822; }
+
+.tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 6px;
+  background: #e8eef6;
+  border-radius: 14px;
+  width: fit-content;
+}
+.tab-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 18px;
+  background: transparent;
+  color: #40506a;
+  font: 600 .78rem 'Be Vietnam Pro', sans-serif;
+  cursor: pointer;
+  transition: background .15s, color .15s, box-shadow .15s;
+}
+.tab-btn.is-active {
+  background: #fff;
+  color: #102544;
+  box-shadow: 0 4px 14px rgba(16, 37, 68, .1);
+}
+
+.step-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.step-pill {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #dde5f0;
+  background: #fff;
+  font-size: .74rem;
+  color: #647188;
+}
+.step-pill strong { display: block; color: #102544; font-size: .78rem; margin-bottom: 2px; }
+.step-pill.is-active { border-color: #0f918a; background: #edf9f7; color: #087e7c; }
+.step-pill.is-done { border-color: #bbf7d0; background: #f0fdf4; color: #166534; }
+
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-top: 1px solid #edf1f6;
+  background: #fafbfd;
+  font-size: .75rem;
+  color: #55637a;
+}
+.pagination-bar__actions { display: flex; gap: 8px; }
+
+.notice-box {
+  padding: 14px 18px;
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: .78rem;
+  margin-bottom: 16px;
+}
+.notice-box--success { border-color: #bbf7d0; border-left: 4px solid #15803d; background: #f0fdf4; color: #14532d; }
+.notice-box--warn { border-color: #fde68a; border-left: 4px solid #d97706; background: #fffbeb; color: #78350f; }
+.notice-box--info { border-color: #bfdbfe; border-left: 4px solid #2563eb; background: #eff6ff; color: #1e3a8a; }
+
+.secret-reveal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #102544;
+  color: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .98rem;
+  letter-spacing: .04em;
+  margin: 10px 0;
+}
+
+.mono-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .74rem;
+  background: #f1f5f9;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: #0f172a;
+}
+
+@media (max-width: 720px) {
+  .step-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -7,16 +7,19 @@ import {
   renderSupplierPage,
 } from './pages/AdminDataPages.js';
 import { renderLoginPage } from './pages/LoginPage.js';
+import { renderChangePasswordPage } from './pages/ChangePasswordPage.js';
 import { renderForbiddenPage, renderRolePlaceholderPage } from './pages/RolePlaceholderPage.js';
 import { renderAccountPage, renderReportPage } from './pages/AdminAccountReportPages.js';
 import { currentPath, navigate } from './utils/router.js';
 import { renderSalesDashboardPage } from './pages/SaleDashboardPage.js';
 import { renderSalesOrderPage } from './pages/SaleOrderPage.js';
+import { renderSalesReconciliationPage } from './pages/SalesReconciliationPage.js';
 import { renderCustomerPage } from './pages/CustomerPage.js';
 import { renderOrderHistoryPage } from './pages/OrderHistoryPage.js';
 import { renderWarehouseDashboardPage } from './pages/WarehouseDashboardPage.js';
 import { renderWarehouseInventoryPage } from './pages/WarehouseInventoryPage.js';
 import { renderWarehouseReceiptPage } from './pages/WarehouseReceiptPage.js';
+import { renderWarehouseAuditPage } from './pages/WarehouseAuditPage.js';
 import { renderWarehouseTransactionPage } from './pages/WarehouseTransactionPage.js';
 import { renderWarehouseSupplierPage } from './pages/WarehouseSupplierPage.js';
 
@@ -30,25 +33,33 @@ async function renderRoute() {
     return;
   }
 
+  if (path === '/change-password') {
+    const guard = requireAuth(null, { allowMustChangePassword: true });
+    if (guard.allowed) renderChangePasswordPage(root, guard.auth);
+    return;
+  }
+
   const routeRoles = {
-    '/admin/dashboard': 'ADMIN',
-    '/admin/categories': 'ADMIN',
-    '/admin/products': 'ADMIN',
-    '/admin/suppliers': 'ADMIN',
-    '/admin/inventory': 'ADMIN',
-    '/admin/invoices': 'ADMIN',
-    '/admin/accounts': 'ADMIN',
-    '/admin/reports': 'ADMIN',
-    '/sales/dashboard': 'SALES_STAFF',
-    '/sales/orders': 'SALES_STAFF',
-    '/sales/order-history': 'SALES_STAFF',
-    '/sales/customers': 'SALES_STAFF',
-    '/warehouse': 'WAREHOUSE_STAFF',
-    '/warehouse/dashboard': 'WAREHOUSE_STAFF',
-    '/warehouse/inventory': 'WAREHOUSE_STAFF',
-    '/warehouse/receipts': 'WAREHOUSE_STAFF',
-    '/warehouse/transactions': 'WAREHOUSE_STAFF',
-    '/warehouse/suppliers': 'WAREHOUSE_STAFF',
+    '/admin/dashboard': 'MANAGER',
+    '/admin/categories': 'MANAGER',
+    '/admin/products': 'MANAGER',
+    '/admin/suppliers': 'MANAGER',
+    '/admin/inventory': 'MANAGER',
+    '/admin/invoices': 'MANAGER',
+    '/admin/accounts': 'MANAGER',
+    '/admin/reports': 'MANAGER',
+    '/sales/dashboard': 'SALES',
+    '/sales/orders': 'SALES',
+    '/sales/reconciliation': 'SALES',
+    '/sales/order-history': 'SALES',
+    '/sales/customers': 'SALES',
+    '/warehouse': 'WAREHOUSE',
+    '/warehouse/dashboard': 'WAREHOUSE',
+    '/warehouse/inventory': 'WAREHOUSE',
+    '/warehouse/receipts': 'WAREHOUSE',
+    '/warehouse/audit': 'WAREHOUSE',
+    '/warehouse/transactions': 'WAREHOUSE',
+    '/warehouse/suppliers': 'WAREHOUSE',
   };
   const requiredRole = routeRoles[path];
 
@@ -60,45 +71,48 @@ async function renderRoute() {
     }
     if (!guard.allowed) return;
 
-    const adminPages = {
-      '/admin/dashboard': renderAdminDashboardPage,
-      '/admin/categories': renderCategoryPage,
-      '/admin/products': renderProductPage,
-      '/admin/suppliers': renderSupplierPage,
-      '/admin/inventory': renderInventoryPage,
-      '/admin/invoices': renderInvoicePage,
-      '/admin/accounts': renderAccountPage,
-      '/admin/reports': renderReportPage,
-    };
-    if (requiredRole === 'ADMIN') await adminPages[path](root, guard.auth);
-    else if (requiredRole === 'SALES_STAFF') {
+    if (requiredRole === 'MANAGER') {
+      const adminPages = {
+        '/admin/dashboard': renderAdminDashboardPage,
+        '/admin/categories': renderCategoryPage,
+        '/admin/products': renderProductPage,
+        '/admin/suppliers': renderSupplierPage,
+        '/admin/inventory': renderInventoryPage,
+        '/admin/invoices': renderInvoicePage,
+        '/admin/accounts': renderAccountPage,
+        '/admin/reports': renderReportPage,
+      };
+      await adminPages[path](root, guard.auth);
+    } else if (requiredRole === 'SALES') {
       const salesPages = {
         '/sales/dashboard': renderSalesDashboardPage,
         '/sales/orders': renderSalesOrderPage,
+        '/sales/reconciliation': renderSalesReconciliationPage,
         '/sales/order-history': renderOrderHistoryPage,
         '/sales/customers': renderCustomerPage,
       };
       const renderPage = salesPages[path];
       if (renderPage) await renderPage(root, guard.auth);
       else await renderRolePlaceholderPage(root, guard.auth);
-    } else if (requiredRole === 'WAREHOUSE_STAFF') {
+    } else if (requiredRole === 'WAREHOUSE') {
       const warehousePages = {
         '/warehouse': renderWarehouseDashboardPage,
         '/warehouse/dashboard': renderWarehouseDashboardPage,
         '/warehouse/inventory': renderWarehouseInventoryPage,
         '/warehouse/receipts': renderWarehouseReceiptPage,
+        '/warehouse/audit': renderWarehouseAuditPage,
         '/warehouse/transactions': renderWarehouseTransactionPage,
         '/warehouse/suppliers': renderWarehouseSupplierPage,
       };
       const renderPage = warehousePages[path];
       if (renderPage) await renderPage(root, guard.auth);
       else await renderRolePlaceholderPage(root, guard.auth);
-    } else await renderRolePlaceholderPage(root, guard.auth);
+    }
     return;
   }
 
   const guard = requireAuth();
-  if (guard.allowed) navigate(routeForRole(guard.auth.role), { replace: true });
+  if (guard.allowed) navigate(routeForRole(guard.auth.role, guard.auth.mustChangePassword), { replace: true });
 }
 
 document.addEventListener('click', (event) => {
@@ -107,7 +121,7 @@ document.addEventListener('click', (event) => {
   event.preventDefault();
   if (link.hasAttribute('data-home-link')) {
     const guard = requireAuth();
-    if (guard.allowed) navigate(routeForRole(guard.auth.role));
+    if (guard.allowed) navigate(routeForRole(guard.auth.role, guard.auth.mustChangePassword));
     return;
   }
   navigate(link.getAttribute('href'));
@@ -115,4 +129,5 @@ document.addEventListener('click', (event) => {
 
 window.addEventListener('popstate', renderRoute);
 window.addEventListener('auth:unauthorized', () => navigate('/login', { replace: true }));
+window.addEventListener('auth:password-change-required', () => navigate('/change-password', { replace: true }));
 renderRoute();

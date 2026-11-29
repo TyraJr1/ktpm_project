@@ -10,11 +10,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 public class SecurityVerificationController {
     @GetMapping("/admin/ping")
-    public MessageResponse adminPing() { return new MessageResponse("ADMIN access verified"); }
+    public MessageResponse adminPing() { return new MessageResponse("MANAGER access verified"); }
 
     @GetMapping("/sales/ping")
-    public MessageResponse salesPing() { return new MessageResponse("SALES_STAFF access verified"); }
+    public MessageResponse salesPing() { return new MessageResponse("SALES access verified"); }
 
     @GetMapping("/warehouse/ping")
-    public MessageResponse warehousePing() { return new MessageResponse("WAREHOUSE_STAFF access verified"); }
+    public MessageResponse warehousePing() { return new MessageResponse("WAREHOUSE access verified"); }
 }

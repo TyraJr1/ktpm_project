@@ -17,7 +17,7 @@ public class CustomUserDetailsService implements UserDetailsService {
     @Override
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
         try {
-            return userRepository.findByUsername(username)
+            return userRepository.findByUsernameIgnoreCase(username)
                     .map(CustomUserPrincipal::from)
                     .orElseThrow(() -> new UsernameNotFoundException("User not found"));
         } catch (IllegalArgumentException exception) {

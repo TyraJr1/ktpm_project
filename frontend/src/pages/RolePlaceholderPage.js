@@ -3,12 +3,12 @@ import { renderShell } from '../components/AppShell.js';
 import { displayRole } from '../utils/userDisplay.js';
 
 const roleConfig = {
-  SALES_STAFF: {
+  SALES: {
     title: 'Khu vực Nhân viên bán hàng',
     description: 'Không gian làm việc dành cho đội ngũ bán hàng.',
     verify: verifySalesAccess,
   },
-  WAREHOUSE_STAFF: {
+  WAREHOUSE: {
     title: 'Khu vực Nhân viên kho',
     description: 'Không gian làm việc dành cho đội ngũ kho.',
     verify: verifyWarehouseAccess,
@@ -16,14 +16,14 @@ const roleConfig = {
 };
 
 export async function renderRolePlaceholderPage(root, auth) {
-  const config = roleConfig[auth.role];
+  const config = roleConfig[auth.role] || roleConfig.SALES;
   renderShell(root, auth, `
     <section class="placeholder-card">
       <span class="placeholder-card__badge" id="role-label"></span>
       <h2>${config.title}</h2>
       <p>${config.description}</p>
       <div class="placeholder-card__line"></div>
-      <small>Chức năng đang được hoàn thiện.</small>
+      <small>Vui lòng chọn chức năng từ thanh điều hướng.</small>
     </section>
     <div class="form-alert" id="protected-error" role="alert" hidden></div>
   `, { active: config.title, eyebrow: 'Khu vực làm việc' });

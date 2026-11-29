@@ -1,4 +1,14 @@
 package com.ktpm.salesmanagement.dto.response;
 
-public record CategoryResponse(Long id, String categoryName, String description, String status) {
+import java.time.Instant;
+
+public record CategoryResponse(
+        Long id,
+        String name,
+        String status,
+        long productCount,
+        Long rowVersion,
+        Instant createdAt,
+        Instant updatedAt
+) {
 }
