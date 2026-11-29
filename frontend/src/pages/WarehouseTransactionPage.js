@@ -13,7 +13,7 @@ export async function renderWarehouseTransactionPage(root, auth) {
     <div class="admin-page__heading">
       <div>
         <h2>Lịch sử biến động &amp; Xác minh yêu cầu kho</h2>
-        <p>Lịch sử biến động chỉ đọc (UC-KHO06) và công cụ xác minh kết quả yêu cầu kho sau mất kết nối (UC-KHO07).</p>
+        <p>Lịch sử biến động chỉ đọc và công cụ xác minh kết quả yêu cầu kho sau mất kết nối.</p>
       </div>
       <div style="display:flex;gap:8px">
         <a class="button button--ghost button--sm" href="/warehouse/audit" data-link>Kiểm kê &amp; Điều chỉnh</a>
@@ -22,7 +22,7 @@ export async function renderWarehouseTransactionPage(root, auth) {
     </div>
 
     <section class="data-editor" style="margin-bottom:20px">
-      <h3 style="margin:0 0 10px">Xác minh kết quả yêu cầu kho (UC-KHO07)</h3>
+      <h3 style="margin:0 0 10px">Xác minh kết quả yêu cầu kho</h3>
       <form id="op-lookup-form" style="display:flex;gap:10px;flex-wrap:wrap">
         <input id="op-id-input" value="${escapeHtml(initialOpId)}" placeholder="Nhập mã yêu cầu thao tác (UUID)…" style="flex:1;min-width:260px" />
         <button type="submit" class="button button--primary button--sm">Kiểm tra kết quả yêu cầu</button>

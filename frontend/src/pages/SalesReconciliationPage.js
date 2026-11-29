@@ -4,149 +4,232 @@ import {
 } from '../api/client.js';
 import { renderSalesShell } from '../components/SalesShell.js';
 import {
-  bindPagination, escapeHtml, formatCurrency, formatDateTime,
-  newOperationId, paymentMethodLabel, renderPaginationHtml, saleStatusLabel,
+  escapeHtml, formatCurrency, formatDateTime,
+  newOperationId, paymentMethodLabel, saleStatusLabel,
 } from '../utils/format.js';
+import { bindSalesPagination, renderSalesPaginationHtml, salesIcon } from '../utils/salesUi.js';
 
 export async function renderSalesReconciliationPage(root, auth) {
   const initialCode = new URLSearchParams(window.location.search).get('code') || '';
 
   renderSalesShell(root, auth, `
-    <div class="admin-page__heading">
-      <div>
-        <h2>Đối soát giao dịch bán hàng (UC-BH03)</h2>
-        <p>Tra cứu mã yêu cầu bán cũ, phân biệt Đã ghi nhận / Chắc chắn chưa ghi nhận / Chưa rõ, và xử lý hoàn tiền hoặc bàn giao an toàn.</p>
+    <div class="sales-alert" id="rec-err" role="alert" hidden></div>
+    <div class="sales-notice" id="rec-notice" hidden></div>
+
+    <div class="sales-reconcile-grid">
+      <div class="sales-stack">
+        <section class="sales-card">
+          <div class="sales-card__head">
+            <h2 class="sales-card__title">${salesIcon('search')}<span>Điều kiện tra cứu yêu cầu</span></h2>
+          </div>
+          <form id="rec-filter">
+            <div class="sales-filter-grid">
+              <label class="sales-field-label">Mã yêu cầu bán
+                <div class="sales-search-wrap">
+                  ${salesIcon('search')}
+                  <input class="sales-input" id="rec-code-q" value="${escapeHtml(initialCode)}" placeholder="Nhập mã yêu cầu (UUID)…" />
+                </div>
+              </label>
+              <label class="sales-field-label">Trạng thái
+                <select class="sales-select" id="rec-status-q">
+                  <option value="">Tất cả trạng thái</option>
+                  <option value="CHO_DOI_SOAT">Chờ đối soát</option>
+                  <option value="CHOT">Đã chốt</option>
+                  <option value="DANG_XU_LY">Đang xử lý</option>
+                  <option value="HOAN_TAT">Hoàn tất</option>
+                  <option value="HUY">Đã hủy</option>
+                </select>
+              </label>
+            </div>
+            <div class="sales-filter-actions" style="justify-content:flex-end;margin-top:10px">
+              <button type="submit" class="sales-btn sales-btn--primary">${salesIcon('search')}<span>Tra cứu</span></button>
+              <button type="button" class="sales-btn sales-btn--outline" id="rec-reset">${salesIcon('refresh')}<span>Làm mới</span></button>
+            </div>
+          </form>
+        </section>
+
+        <section class="sales-card">
+          <div class="sales-card__head">
+            <h2 class="sales-card__title">${salesIcon('doc')}<span>Danh sách yêu cầu bán hàng</span></h2>
+          </div>
+          <div id="rec-list-wrap"></div>
+        </section>
       </div>
+
+      <section class="sales-card" id="rec-detail-panel">
+        <div class="sales-card__head">
+          <h2 class="sales-card__title">${salesIcon('reconcile')}<span>Chi tiết đối soát</span></h2>
+        </div>
+        <div class="sales-empty">Chọn một yêu cầu ở danh sách bên trái để kiểm tra trạng thái ghi nhận và xử lý đối soát.</div>
+      </section>
     </div>
-
-    <form class="data-filter" id="rec-filter" style="grid-template-columns:1fr 200px auto auto">
-      <input id="rec-code-q" value="${escapeHtml(initialCode)}" placeholder="Nhập mã yêu cầu bán (UUID)…" />
-      <select id="rec-status-q">
-        <option value="">Tất cả trạng thái</option>
-        <option value="CHO_DOI_SOAT">Chờ đối soát</option>
-        <option value="CHOT">Đã chốt</option>
-        <option value="DANG_XU_LY">Đang xử lý</option>
-        <option value="HOAN_TAT">Hoàn tất</option>
-        <option value="HUY">Đã hủy</option>
-      </select>
-      <button type="submit" class="button button--primary">Tra cứu / Lọc</button>
-      <button type="button" class="button button--ghost" id="rec-reset">Tất cả</button>
-    </form>
-
-    <div class="form-alert" id="rec-err" role="alert" hidden></div>
-    <div class="notice-box notice-box--info" id="rec-notice" hidden></div>
-    <div id="rec-detail-panel" hidden style="margin-bottom:20px"></div>
-    <div class="data-panel"><div id="rec-list-wrap"></div></div>
-  `, { active: 'Đối soát giao dịch', eyebrow: 'Nhân Viên Bán Hàng' });
+  `, {
+    active: 'Đối soát giao dịch',
+    title: 'Đối soát giao dịch bán hàng',
+    titleIcon: 'reconcile',
+  });
 
   const errBox = root.querySelector('#rec-err');
   const noticeBox = root.querySelector('#rec-notice');
   const detailPanel = root.querySelector('#rec-detail-panel');
   const listWrap = root.querySelector('#rec-list-wrap');
   let currentPage = 0;
+  let pageSize = 10;
+  let selectedCode = initialCode || null;
 
-  const setErr = (msg) => { errBox.hidden = !msg; errBox.textContent = msg || ''; };
-  const setNotice = (msg) => { noticeBox.hidden = !msg; noticeBox.textContent = msg || ''; };
+  const setErr = (msg) => {
+    errBox.hidden = !msg;
+    errBox.textContent = msg || '';
+  };
+  const setNotice = (msg) => {
+    noticeBox.hidden = !msg;
+    noticeBox.textContent = msg || '';
+  };
+
+  function highlightSelected() {
+    listWrap.querySelectorAll('tr[data-open-rec]').forEach((row) => {
+      row.classList.toggle('is-selected', row.dataset.openRec === selectedCode);
+    });
+  }
+
+  function renderEmptyDetail(message = 'Chọn một yêu cầu ở danh sách bên trái để kiểm tra trạng thái ghi nhận và xử lý đối soát.') {
+    detailPanel.innerHTML = `
+      <div class="sales-card__head">
+        <h2 class="sales-card__title">${salesIcon('reconcile')}<span>Chi tiết đối soát</span></h2>
+      </div>
+      <div class="sales-empty">${escapeHtml(message)}</div>`;
+  }
 
   async function openReconciliation(requestCode) {
+    selectedCode = requestCode;
+    highlightSelected();
     setErr('');
-    detailPanel.hidden = false;
-    detailPanel.innerHTML = '<div class="empty-state">Đang truy xuất trạng thái đối soát…</div>';
+    detailPanel.innerHTML = `
+      <div class="sales-card__head">
+        <h2 class="sales-card__title">${salesIcon('reconcile')}<span>Chi tiết đối soát</span></h2>
+      </div>
+      <div class="sales-empty">Đang truy xuất trạng thái đối soát…</div>`;
     try {
       const data = await getSaleReconciliation(requestCode);
       const sr = data.saleRequest;
       const netPaid = Math.max(0, Number(sr.verifiedReceivedAmount || 0) - Number(sr.verifiedRefundedAmount || 0));
       const stateClass = data.commitState === 'RECORDED'
-        ? 'notice-box--success'
-        : (data.commitState === 'UNKNOWN_OR_PROCESSING' ? 'notice-box--warn' : 'notice-box--info');
+        ? 'sales-notice--success'
+        : (data.commitState === 'UNKNOWN_OR_PROCESSING' ? 'sales-notice--warn' : '');
       const stateLabel = data.commitState === 'RECORDED'
         ? 'ĐÃ GHI NHẬN ĐƠN HÀNG & HÓA ĐƠN'
         : (data.commitState === 'UNKNOWN_OR_PROCESSING'
-            ? 'ĐANG XỬ LÝ HOẶC CHƯA RÕ KẾT QUẢ'
-            : 'CHẮC CHẮN CHƯA GHI NHẬN & KHÔNG CÒN XỬ LÝ');
+          ? 'ĐANG XỬ LÝ HOẶC CHƯA RÕ KẾT QUẢ'
+          : 'CHẮC CHẮN CHƯA GHI NHẬN & KHÔNG CÒN XỬ LÝ');
+      const statusBadgeClass = sr.saleStatus === 'HOAN_TAT'
+        ? 'sales-badge--success'
+        : (sr.saleStatus === 'CHO_DOI_SOAT' ? 'sales-badge--danger' : 'sales-badge--warning');
 
       detailPanel.innerHTML = `
-        <div class="invoice-detail">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-            <h3 style="margin:0">Đối soát yêu cầu <span class="mono-code">${escapeHtml(sr.requestCode)}</span></h3>
-            <button type="button" class="button button--ghost button--sm" id="rec-refresh-one">Kiểm tra lại</button>
+        <div class="sales-card__head">
+          <h2 class="sales-card__title">${salesIcon('reconcile')}<span>Chi tiết đối soát</span></h2>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="sales-badge ${statusBadgeClass}">${saleStatusLabel(sr.saleStatus)}</span>
+            <button type="button" class="sales-btn sales-btn--outline sales-btn--sm" id="rec-refresh-one">${salesIcon('refresh')}<span>Kiểm tra lại</span></button>
           </div>
-          <div class="notice-box ${stateClass}">
-            <strong>${stateLabel}</strong><br/>${escapeHtml(data.guidance)}
-          </div>
-          <div class="invoice-meta" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px">
-            <div><small>Trạng thái yêu cầu</small><br/><strong>${saleStatusLabel(sr.saleStatus)}</strong></div>
-            <div><small>Tổng đã chốt (${paymentMethodLabel(sr.paymentMethod)})</small><br/><strong>${formatCurrency(sr.totalAmount)}</strong></div>
-            <div><small>Thực thu / Đã hoàn</small><br/><strong>${formatCurrency(sr.verifiedReceivedAmount)} / ${formatCurrency(sr.verifiedRefundedAmount)}</strong></div>
-            <div><small>Bàn giao / Tiền thừa</small><br/><strong>${escapeHtml(sr.handoverStatus)} / ${escapeHtml(sr.changeStatus)}</strong></div>
-          </div>
+        </div>
 
-          ${data.invoice ? `
-            <div class="notice-box notice-box--success">
-              Hóa đơn liên kết: <strong>${escapeHtml(data.invoice.invoiceCode)}</strong> (Đơn: <strong>${escapeHtml(data.invoice.orderCode)}</strong>) · Tổng: <strong>${formatCurrency(data.invoice.totalAmount)}</strong>
-            </div>` : ''}
+        <div class="sales-notice ${stateClass}">
+          <strong>${stateLabel}</strong><br/>${escapeHtml(data.guidance)}
+        </div>
 
-          <h4>Sự kiện thanh toán (${(sr.paymentEvents || []).length})</h4>
-          <table class="data-table" style="margin-bottom:14px">
-            <thead><tr><th>Loại</th><th>Số tiền</th><th>Xác minh</th><th>Tham chiếu / Ghi chú</th><th>Cập nhật</th></tr></thead>
+        <div class="sales-meta-grid">
+          <div class="sales-meta-col">
+            <div class="sales-meta-row"><span>Mã yêu cầu:</span><strong class="sales-mono">${escapeHtml(sr.requestCode)}</strong></div>
+            <div class="sales-meta-row"><span>Khách hàng:</span><strong>${escapeHtml(sr.customerName)}</strong></div>
+            <div class="sales-meta-row"><span>Phương thức TT:</span><strong>${paymentMethodLabel(sr.paymentMethod)}</strong></div>
+          </div>
+          <div class="sales-meta-col">
+            <div class="sales-meta-row"><span>Tổng đã chốt:</span><strong style="color:#1659e6">${formatCurrency(sr.totalAmount)}</strong></div>
+            <div class="sales-meta-row"><span>Thực thu / Đã hoàn:</span><strong>${formatCurrency(sr.verifiedReceivedAmount)} / ${formatCurrency(sr.verifiedRefundedAmount)}</strong></div>
+            <div class="sales-meta-row"><span>Bàn giao / Tiền thừa:</span><strong>${escapeHtml(sr.handoverStatus)} / ${escapeHtml(sr.changeStatus)}</strong></div>
+          </div>
+        </div>
+
+        ${data.invoice ? `
+          <div class="sales-notice sales-notice--success">
+            Hóa đơn liên kết: <strong>${escapeHtml(data.invoice.invoiceCode)}</strong> (Đơn: <strong>${escapeHtml(data.invoice.orderCode)}</strong>) · Tổng: <strong>${formatCurrency(data.invoice.totalAmount)}</strong>
+          </div>` : ''}
+
+        <div class="sales-section-label"><span>Sự kiện thanh toán (${(sr.paymentEvents || []).length})</span></div>
+        <div class="sales-table-wrap" style="margin-bottom:12px">
+          <table class="sales-table">
+            <thead>
+              <tr>
+                <th>Loại</th>
+                <th class="is-num">Số tiền</th>
+                <th>Xác minh</th>
+                <th>Tham chiếu / Ghi chú</th>
+                <th class="is-center">Cập nhật</th>
+              </tr>
+            </thead>
             <tbody>
-              ${!(sr.paymentEvents || []).length ? '<tr><td colspan="5">Chưa có sự kiện thanh toán nào.</td></tr>'
+              ${!(sr.paymentEvents || []).length ? '<tr><td colspan="5" class="is-center" style="padding:16px;color:#64748b">Chưa có sự kiện thanh toán nào.</td></tr>'
                 : sr.paymentEvents.map((ev) => `
                   <tr>
                     <td>${escapeHtml(ev.eventType)}</td>
-                    <td>${ev.amount != null ? formatCurrency(ev.amount) : '—'}</td>
-                    <td><span class="badge ${ev.verificationStatus === 'CONFIRMED' ? 'badge--ok' : (ev.verificationStatus === 'UNKNOWN' ? 'badge--danger' : 'badge--warn')}">${escapeHtml(ev.verificationStatus)}</span></td>
+                    <td class="is-num">${ev.amount != null ? formatCurrency(ev.amount) : '—'}</td>
+                    <td><span class="sales-badge ${ev.verificationStatus === 'CONFIRMED' ? 'sales-badge--success' : (ev.verificationStatus === 'UNKNOWN' ? 'sales-badge--danger' : 'sales-badge--warning')}">${escapeHtml(ev.verificationStatus)}</span></td>
                     <td><small>${escapeHtml(ev.externalReference || '')} ${escapeHtml(ev.evidenceNote || '')}</small></td>
-                    <td>${sr.saleStatus !== 'HOAN_TAT' && ev.verificationStatus !== 'CONFIRMED' ? `
-                      <button type="button" class="table-action" data-ev-confirm="${ev.id}">Xác minh CONFIRMED</button>
-                      <button type="button" class="table-action table-action--danger" data-ev-none="${ev.id}">Chưa thu (NOT_OCCURRED)</button>
+                    <td class="is-center">${sr.saleStatus !== 'HOAN_TAT' && ev.verificationStatus !== 'CONFIRMED' ? `
+                      <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:center">
+                        <button type="button" class="sales-btn sales-btn--outline-blue sales-btn--sm" data-ev-confirm="${ev.id}">CONFIRMED</button>
+                        <button type="button" class="sales-btn sales-btn--outline sales-btn--sm" style="color:#dc2626;border-color:#fecaca" data-ev-none="${ev.id}">NOT_OCCURRED</button>
+                      </div>
                     ` : '—'}</td>
                   </tr>`).join('')}
             </tbody>
           </table>
+        </div>
 
-          ${data.commitState === 'RECORDED' ? `
-            <div class="data-editor" style="padding:14px">
-              <h4 style="margin:0 0 8px">Hoàn tất bàn giao hàng &amp; trả tiền thừa</h4>
-              <div class="editor-grid editor-grid--three">
-                <label>Bàn giao hàng
-                  <select id="rec-ho">
-                    <option value="DONE" ${sr.handoverStatus === 'DONE' ? 'selected' : ''}>DONE</option>
-                    <option value="NOT_DONE" ${sr.handoverStatus === 'NOT_DONE' ? 'selected' : ''}>NOT_DONE</option>
-                    <option value="UNKNOWN" ${sr.handoverStatus === 'UNKNOWN' ? 'selected' : ''}>UNKNOWN</option>
-                  </select>
-                </label>
-                <label>Trả tiền thừa (${formatCurrency(sr.changeAmount)})
-                  <select id="rec-chg" ${Number(sr.changeAmount) <= 0 ? 'disabled' : ''}>
-                    ${Number(sr.changeAmount) <= 0
-                      ? '<option value="NOT_REQUIRED" selected>NOT_REQUIRED</option>'
-                      : `<option value="DONE" ${sr.changeStatus === 'DONE' ? 'selected' : ''}>DONE</option>
-                         <option value="NOT_DONE" ${sr.changeStatus === 'NOT_DONE' ? 'selected' : ''}>NOT_DONE</option>
-                         <option value="UNKNOWN" ${sr.changeStatus === 'UNKNOWN' ? 'selected' : ''}>UNKNOWN</option>`}
-                  </select>
-                </label>
-                <label>Ghi chú<input id="rec-ho-note" /></label>
-              </div>
-              <div class="editor-actions" style="margin-top:10px">
-                <button type="button" class="button button--primary button--sm" id="rec-ho-btn">Cập nhật bàn giao / tiền thừa</button>
-              </div>
-            </div>` : ''}
+        ${data.commitState === 'RECORDED' ? `
+          <div class="sales-inline-box">
+            <div class="sales-section-label"><span>Hoàn tất bàn giao hàng &amp; trả tiền thừa</span></div>
+            <div class="sales-inline-grid">
+              <label class="sales-field-label">Bàn giao hàng
+                <select class="sales-select" id="rec-ho">
+                  <option value="DONE" ${sr.handoverStatus === 'DONE' ? 'selected' : ''}>DONE</option>
+                  <option value="NOT_DONE" ${sr.handoverStatus === 'NOT_DONE' ? 'selected' : ''}>NOT_DONE</option>
+                  <option value="UNKNOWN" ${sr.handoverStatus === 'UNKNOWN' ? 'selected' : ''}>UNKNOWN</option>
+                </select>
+              </label>
+              <label class="sales-field-label">Trả tiền thừa (${formatCurrency(sr.changeAmount)})
+                <select class="sales-select" id="rec-chg" ${Number(sr.changeAmount) <= 0 ? 'disabled' : ''}>
+                  ${Number(sr.changeAmount) <= 0
+                    ? '<option value="NOT_REQUIRED" selected>NOT_REQUIRED</option>'
+                    : `<option value="DONE" ${sr.changeStatus === 'DONE' ? 'selected' : ''}>DONE</option>
+                       <option value="NOT_DONE" ${sr.changeStatus === 'NOT_DONE' ? 'selected' : ''}>NOT_DONE</option>
+                       <option value="UNKNOWN" ${sr.changeStatus === 'UNKNOWN' ? 'selected' : ''}>UNKNOWN</option>`}
+                </select>
+              </label>
+              <label class="sales-field-label">Ghi chú<input class="sales-input" id="rec-ho-note" /></label>
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:10px">
+              <button type="button" class="sales-btn sales-btn--primary sales-btn--sm" id="rec-ho-btn">Cập nhật bàn giao / tiền thừa</button>
+            </div>
+          </div>` : ''}
 
-          ${data.commitState === 'NOT_RECORDED_IDLE' && sr.saleStatus !== 'HUY' ? `
-            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
-              ${sr.paymentReady ? '<button type="button" class="button button--primary button--sm" id="rec-retry-confirm">Thử xác nhận bán lại (UC-BH02.04)</button>' : ''}
-              ${netPaid > 0 ? `<button type="button" class="button button--ghost button--sm" id="rec-refund-btn">Ghi nhận hoàn tiền (${formatCurrency(netPaid)})</button>` : ''}
-              <button type="button" class="button button--danger button--sm" id="rec-cancel-btn" ${netPaid > 0 ? 'disabled title="Phải hoàn hết tiền đã thu trước khi hủy"' : ''}>Hủy yêu cầu bán</button>
-            </div>` : ''}
+        ${data.commitState === 'NOT_RECORDED_IDLE' && sr.saleStatus !== 'HUY' ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+            ${sr.paymentReady ? '<button type="button" class="sales-btn sales-btn--primary sales-btn--sm" id="rec-retry-confirm">Thử xác nhận bán lại (UC-BH02.04)</button>' : ''}
+            ${netPaid > 0 ? `<button type="button" class="sales-btn sales-btn--outline-blue sales-btn--sm" id="rec-refund-btn">Ghi nhận hoàn tiền (${formatCurrency(netPaid)})</button>` : ''}
+            <button type="button" class="sales-btn sales-btn--danger sales-btn--sm" id="rec-cancel-btn" ${netPaid > 0 ? 'disabled title="Phải hoàn hết tiền đã thu trước khi hủy"' : ''}>Hủy yêu cầu bán</button>
+          </div>` : ''}
 
-          <h4 style="margin-top:18px">Lịch sử thao tác trên hệ thống (${(data.operations || []).length})</h4>
-          <table class="data-table">
+        <div class="sales-section-label"><span>Lịch sử thao tác trên hệ thống (${(data.operations || []).length})</span></div>
+        <div class="sales-table-wrap">
+          <table class="sales-table">
             <thead><tr><th>Mã thao tác</th><th>Loại</th><th>Trạng thái</th><th>Mã lỗi</th><th>Thời điểm</th></tr></thead>
             <tbody>
-              ${!(data.operations || []).length ? '<tr><td colspan="5">Chưa có thao tác ghi nhận.</td></tr>'
+              ${!(data.operations || []).length ? '<tr><td colspan="5" class="is-center" style="padding:16px;color:#64748b">Chưa có thao tác ghi nhận.</td></tr>'
                 : data.operations.map((op) => `
                   <tr>
-                    <td><span class="mono-code">${escapeHtml(op.id)}</span></td>
+                    <td><span class="sales-mono">${escapeHtml(op.id)}</span></td>
                     <td>${escapeHtml(op.operationType)}</td>
                     <td><strong>${escapeHtml(op.status)}</strong></td>
                     <td>${escapeHtml(op.errorCode || '—')}</td>
@@ -247,7 +330,7 @@ export async function renderSalesReconciliationPage(root, auth) {
         });
       }
     } catch (e) {
-      detailPanel.innerHTML = '';
+      renderEmptyDetail('Không thể truy xuất chi tiết yêu cầu bán hàng.');
       setErr(e.message);
     }
   }
@@ -255,40 +338,64 @@ export async function renderSalesReconciliationPage(root, auth) {
   async function loadList(page = 0) {
     currentPage = page;
     setErr('');
-    listWrap.innerHTML = '<div class="empty-state">Đang tải danh sách yêu cầu bán hàng…</div>';
+    listWrap.innerHTML = '<div class="sales-empty">Đang tải danh sách yêu cầu bán hàng…</div>';
     try {
       const res = await listSaleRequests({
         requestCode: root.querySelector('#rec-code-q').value.trim(),
         saleStatus: root.querySelector('#rec-status-q').value,
         page,
-        size: 20,
+        size: pageSize,
       });
       const rows = res.content || [];
       if (!rows.length) {
-        listWrap.innerHTML = '<div class="empty-state">Không có yêu cầu bán hàng nào phù hợp điều kiện lọc.</div>';
+        listWrap.innerHTML = '<div class="sales-table-wrap"><div class="sales-empty">Không có yêu cầu bán hàng nào phù hợp điều kiện lọc.</div></div>';
+        if (!initialCode) renderEmptyDetail('Không có yêu cầu bán hàng nào phù hợp điều kiện lọc.');
         return;
       }
+      const keepSelected = selectedCode && rows.some((r) => r.requestCode === selectedCode);
+      const autoCode = keepSelected ? selectedCode : (initialCode || rows[0].requestCode);
+
       listWrap.innerHTML = `
-        <table class="data-table">
-          <thead><tr><th>Mã yêu cầu</th><th>Thời gian chốt</th><th>Khách hàng</th><th>Tổng chốt</th><th>Thực thu</th><th>Trạng thái</th><th>Hóa đơn</th><th>Thao tác</th></tr></thead>
-          <tbody>
-            ${rows.map((r) => `
+        <div class="sales-table-wrap">
+          <table class="sales-table">
+            <thead>
               <tr>
-                <td><span class="mono-code">${escapeHtml(r.requestCode)}</span></td>
-                <td>${formatDateTime(r.closedAt)}</td>
-                <td>${escapeHtml(r.customerName)}</td>
-                <td><strong>${formatCurrency(r.totalAmount)}</strong></td>
-                <td>${formatCurrency(r.verifiedReceivedAmount)}</td>
-                <td><span class="badge ${r.saleStatus === 'HOAN_TAT' ? 'badge--ok' : (r.saleStatus === 'CHO_DOI_SOAT' ? 'badge--danger' : 'badge--warn')}">${saleStatusLabel(r.saleStatus)}</span></td>
-                <td>${r.invoiceCode ? `<span class="mono-code">${escapeHtml(r.invoiceCode)}</span>` : '—'}</td>
-                <td><button type="button" class="table-action" data-open-rec="${escapeHtml(r.requestCode)}">Đối soát</button></td>
-              </tr>`).join('')}
-          </tbody>
-        </table>
-        ${renderPaginationHtml(res, 'salerec')}`;
-      bindPagination(listWrap, (p) => loadList(p));
-      listWrap.querySelectorAll('[data-open-rec]').forEach((b) =>
-        b.addEventListener('click', () => openReconciliation(b.dataset.openRec)));
+                <th class="is-center" style="width:40px">STT</th>
+                <th>Mã yêu cầu</th>
+                <th>Thời gian chốt</th>
+                <th>Khách hàng</th>
+                <th class="is-num">Tổng chốt</th>
+                <th>Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((r, idx) => `
+                <tr class="is-clickable ${r.requestCode === autoCode ? 'is-selected' : ''}" data-open-rec="${escapeHtml(r.requestCode)}">
+                  <td class="is-center">${currentPage * pageSize + idx + 1}</td>
+                  <td><span class="sales-code-link">${escapeHtml(r.requestCode.slice(0, 8))}…</span></td>
+                  <td>${formatDateTime(r.closedAt)}</td>
+                  <td>${escapeHtml(r.customerName)}</td>
+                  <td class="is-num"><strong>${formatCurrency(r.totalAmount)}</strong></td>
+                  <td><span class="sales-badge ${r.saleStatus === 'HOAN_TAT' ? 'sales-badge--success' : (r.saleStatus === 'CHO_DOI_SOAT' ? 'sales-badge--danger' : 'sales-badge--warning')}">${saleStatusLabel(r.saleStatus)}</span></td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        ${renderSalesPaginationHtml(res, { noun: 'yêu cầu', pageSize, idPrefix: 'salerec' })}`;
+
+      bindSalesPagination(listWrap, {
+        onPageChange: (p) => loadList(p),
+        onSizeChange: (s) => { pageSize = s; loadList(0); },
+      });
+
+      listWrap.querySelectorAll('tr[data-open-rec]').forEach((row) =>
+        row.addEventListener('click', () => openReconciliation(row.dataset.openRec)));
+
+      if (!selectedCode && rows.length) {
+        await openReconciliation(rows[0].requestCode);
+      } else {
+        highlightSelected();
+      }
     } catch (e) {
       listWrap.innerHTML = '';
       setErr(e.message);
@@ -301,10 +408,12 @@ export async function renderSalesReconciliationPage(root, auth) {
     if (q && q.length >= 32) await openReconciliation(q);
     await loadList(0);
   });
+
   root.querySelector('#rec-reset').addEventListener('click', () => {
     root.querySelector('#rec-code-q').value = '';
     root.querySelector('#rec-status-q').value = '';
-    detailPanel.hidden = true;
+    selectedCode = null;
+    renderEmptyDetail();
     loadList(0);
   });
 

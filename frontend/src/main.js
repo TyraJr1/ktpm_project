@@ -1,4 +1,5 @@
 import './styles/main.css';
+import './styles/sales.css';
 import { redirectAuthenticatedUser, requireAuth } from './auth/routeGuard.js';
 import { routeForRole } from './auth/authStore.js';
 import { renderAdminDashboardPage } from './pages/AdminDashboardPage.js';

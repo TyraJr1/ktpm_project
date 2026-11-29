@@ -112,7 +112,7 @@ export async function renderAccountPage(root, auth) {
       ${tempPassword ? `
         <div class="secret-reveal">
           <span id="temp-pw-text">${escapeHtml(tempPassword)}</span>
-          <button type="button" class="button button--ghost button--sm" id="copy-temp-pw" style="color:#fff;border-color:rgba(255,255,255,.35)">Sao chép</button>
+          <button type="button" class="button button--ghost button--sm" id="copy-temp-pw" style="color:#000;border-color:rgba(255,255,255,.35)">Sao chép</button>
         </div>
         <small>Mật khẩu tạm chỉ hiển thị duy nhất một lần này. Người dùng bắt buộc đổi mật khẩu ở lần đăng nhập kế tiếp.</small>
       ` : ''}`;

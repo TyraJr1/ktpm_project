@@ -10,7 +10,7 @@ export async function renderWarehouseAuditPage(root, auth) {
   renderWarehouseShell(root, auth, `
     <div class="admin-page__heading">
       <div>
-        <h2>Kiểm kê &amp; Điều chỉnh tồn kho (UC-KHO05)</h2>
+        <h2>Kiểm kê &amp; Điều chỉnh tồn kho</h2>
         <p>Mỗi lượt kiểm kê áp dụng cho 1 sản phẩm theo định danh mốc biến động (stockVersion). Nếu mốc thay đổi (kể cả tồn trở về số cũ), phải lấy mốc mới và đếm lại.</p>
       </div>
     </div>
